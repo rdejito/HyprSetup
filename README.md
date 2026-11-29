@@ -13,13 +13,13 @@ already in the way is moved to a timestamped backup first.
 |---|---|
 | `config/hypr/` | Hyprland (`hyprland.lua`), `hyprlock`, `hypridle`, `hyprpaper`, `hyprsunset` |
 | `config/waybar/` | Waybar bar (`config.jsonc`, `style.css`) |
-| `config/wofi/` | App launcher / dmenu |
+| `config/wofi/` | App launcher / dmenu (`config`) and wallpaper picker (`wallpaper`) |
 | `config/dunst/` | Notification daemon |
 | `config/kitty/` | Terminal |
 | `config/gtk-3.0`, `config/gtk-4.0` | GTK theme / cursor settings |
 | `config/qt6ct/` | Qt6 theming + Catppuccin colour scheme |
 | `config/mimeapps.list` | Default applications |
-| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `clipboard-menu`, `screenshot` |
+| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `clipboard-menu`, `screenshot`, `wallpaper-picker` |
 | `share/icons/mavuika-cursor/` | Cursor theme |
 | `pictures/Wallpapers/` | Wallpapers used by `hyprpaper` and `hyprlock` |
 | `sddm/` | Custom Catppuccin SDDM login theme + installer |
@@ -92,7 +92,7 @@ a different username:
 `--packages`:
 
 ```sh
-sudo pacman -S --needed base-devel git
+sudo pacman -S --needed base-devel git cargo # cargo is needed to build paru
 git clone https://aur.archlinux.org/paru.git /tmp/paru
 cd /tmp/paru && makepkg -si
 ```
@@ -123,6 +123,23 @@ instructions are printed at the end.
 `~/.local/share/icons/`. The cursor is selected in `hyprland.lua` and in the
 GTK settings.
 
+## NVIDIA / HDMI
+
+The laptop panel (`eDP-1`) is driven by Intel `i915`; the HDMI port is wired to
+the GTX 1050 Ti (Pascal). The open-source `nouveau` driver causes repeated
+`ttm_validate` failures under Hyprland, which shows up as flicker/tearing on the
+external monitor. This machine therefore uses the proprietary **580xx** branch
+(the last branch supporting Pascal): `nvidia-580xx-dkms` + `nvidia-580xx-utils`.
+
+Boot setup required for Wayland:
+- `nvidia-drm.modeset=1 nvidia_drm.fbdev=1 module_blacklist=nouveau` in `/etc/kernel/cmdline`
+- `MODULES=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)` in `/etc/mkinitcpio.conf`, then `mkinitcpio -P`
+- blacklist `nouveau` and set `options nvidia-drm modeset=1 fbdev=1` in `/etc/modprobe.d/`
+- `GBM_BACKEND`, `__GLX_VENDOR_LIBRARY_NAME` and `LIBVA_DRIVER_NAME` in `hyprland.lua`
+
+A backup of the original files and a `rollback.sh` live in
+`~/.local/share/hyprland-setup/nvidia-backup/`.
+
 ## Keybindings
 
 `mainMod` is **SUPER** (Windows key), with an i3-style layout. See
@@ -139,7 +156,13 @@ table. Highlights:
 | `SUPER + 1..0` | Switch workspace |
 | `SUPER + R` | Resize mode |
 | `SUPER + Escape` | Lock |
-| `Print` | Screenshot (flameshot) |
+| `Print` | Screenshot (Flameshot, with grim/slurp fallback) |
+| `SUPER + SHIFT + V` | Clipboard history |
+| `SUPER + W` | Wallpaper picker (wofi + hyprpaper) |
+| `SUPER + B` | Reset HDMI monitor brightness to 100% |
+
+`~/.local/bin/screenshot` can also take `full`, `region`, or `window` as an
+argument and copies the result to the clipboard.
 
 ## Editing and keeping the repo in sync
 
@@ -179,6 +202,10 @@ git commit --amend --reset-author --no-edit
 - `packages/system-pacman.txt` and `packages/system-aur.txt` are full snapshots
   of the machine this was captured from, kept for reference. The curated
   `pacman.txt` / `aur.txt` are what `--packages` actually installs.
+- Audio goes through PipeWire. `pipewire-jack` conflicts with `jack2`, so
+  `--packages` removes `jack2` when present before installing the PipeWire
+  JACK bridge.
 - GPU drivers (NVIDIA/Intel/AMD) are intentionally left out of the curated
-  lists since they are hardware-specific; the AUR file has a commented NVIDIA
-  section.
+  `pacman.txt` since they are hardware-specific. This machine's Pascal GTX
+  1050 Ti uses the 580xx branch, enabled in `aur.txt`; see the NVIDIA / HDMI
+  section above for the required boot configuration.

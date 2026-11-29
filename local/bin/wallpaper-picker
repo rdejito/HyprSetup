@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Wallpaper picker for Hyprland + hyprpaper + wofi
+set -euo pipefail
+
+WALL_DIR="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
+HYPRPAPER_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf"
+WOFI_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/wofi/wallpaper"
+# Fixed path used by the SDDM theme; theme.conf already points here.
+SDDM_WALLPAPER="/usr/share/sddm/themes/catppuccin-mocha-custom/backgrounds/wallpaper.jpg"
+
+if [[ ! -d "$WALL_DIR" ]]; then
+    notify-send -u critical "Wallpaper picker" "Wallpaper directory not found: $WALL_DIR" 2>/dev/null || \
+        echo "Wallpaper directory not found: $WALL_DIR" >&2
+    exit 1
+fi
+
+# Collect image files by mime type so extensionless images are included too.
+mapfile -t files < <(
+    find "$WALL_DIR" -type f -print0 2>/dev/null \
+        | while IFS= read -r -d '' f; do
+            if [[ $(file --mime-type -b "$f" 2>/dev/null || true) == image/* ]]; then
+                printf '%s\n' "$f"
+            fi
+        done \
+        | sort -V
+)
+
+if [[ ${#files[@]} -eq 0 ]]; then
+    notify-send -u critical "Wallpaper picker" "No images found in $WALL_DIR" 2>/dev/null || \
+        echo "No images found in $WALL_DIR" >&2
+    exit 1
+fi
+
+# Wofi image escape format: img:<file>:text:<label>
+# dmenu-parse_action=true in $WOFI_CONF makes wofi print just <label>.
+menu() {
+    local f rel
+    for f in "${files[@]}"; do
+        rel="${f#"$WALL_DIR"/}"
+        printf 'img:%s:text:%s\n' "$f" "$rel"
+    done
+}
+
+choice="$(menu | wofi --dmenu --conf "$WOFI_CONF")" || exit 0
+[[ -z "$choice" ]] && exit 0
+
+# Resolve the selection to a full path. Normally wofi returns the relative
+# label, but also handle a raw img: escape in case parse_action is disabled.
+selected=""
+if [[ "$choice" == img:* ]]; then
+    candidate="${choice#img:}"
+    candidate="${candidate%%:*}"
+    [[ -f "$candidate" ]] && selected="$candidate"
+elif [[ -f "$choice" ]]; then
+    selected="$choice"
+elif [[ -f "$WALL_DIR/$choice" ]]; then
+    selected="$WALL_DIR/$choice"
+fi
+
+if [[ -z "$selected" || ! -f "$selected" ]]; then
+    notify-send -u critical "Wallpaper picker" "Could not resolve selection: $choice" 2>/dev/null || \
+        echo "Could not resolve selection: $choice" >&2
+    exit 1
+fi
+
+# Mirror the selection into the SDDM greeter's wallpaper path.
+# install -m 0644 keeps it readable by the sddm user; failure is non-fatal.
+if ! install -m 0644 "$selected" "$SDDM_WALLPAPER"; then
+    notify-send -u critical "Wallpaper picker" "Could not update SDDM wallpaper" 2>/dev/null || \
+        echo "Could not update SDDM wallpaper" >&2
+fi
+
+# Apply via hyprpaper IPC.
+hyprctl hyprpaper preload "$selected" >/dev/null 2>&1 || true
+
+mapfile -t monitors < <(hyprctl monitors -j | jq -r '.[].name')
+if [[ ${#monitors[@]} -eq 0 ]]; then
+    monitors=("eDP-1")
+fi
+
+for mon in "${monitors[@]}"; do
+    hyprctl hyprpaper wallpaper "$mon,$selected" >/dev/null 2>&1 || true
+done
+
+hyprctl hyprpaper unload unused >/dev/null 2>&1 || true
+
+# Persist by replacing path entries inside wallpaper blocks in hyprpaper.conf.
+if [[ -f "$HYPRPAPER_CONF" ]]; then
+    tmp="$(mktemp)"
+    awk -v path="$selected" '
+        /^[[:space:]]*wallpaper[[:space:]]*\{/ { in_block=1 }
+        in_block && /^[[:space:]]*path[[:space:]]*=/ {
+            print "    path = " path
+            next
+        }
+        /^[[:space:]]*\}/ { in_block=0 }
+        { print }
+    ' "$HYPRPAPER_CONF" > "$tmp" && mv "$tmp" "$HYPRPAPER_CONF"
+fi
+
+notify-send "Wallpaper set" "$(basename "$selected") (Hyprland + SDDM)" 2>/dev/null || true

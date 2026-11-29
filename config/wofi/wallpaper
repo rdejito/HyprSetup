@@ -1,0 +1,17 @@
+# Dedicated wofi config for the wallpaper picker
+width=900
+height=550
+location=center
+prompt=Wallpaper
+filter_rate=40
+allow_markup=false
+allow_images=true
+image_size=160
+gtk_dark=true
+layer=overlay
+cache_file=/dev/null
+insensitive=true
+parse_search=true
+dmenu-parse_action=true
+# Quit if focus moves elsewhere instead of leaving the menu hanging.
+close_on_focus_loss=true

@@ -124,12 +124,24 @@ if [ "$DO_SHELL" = 1 ]; then
 fi
 
 # --- packages (opt-in) ------------------------------------------------------
-read_list() { grep -vE '^[[:space:]]*(#|$)' "$1" || true; }
+read_list() { sed -E 's/[[:space:]]*#.*$//' "$1" | grep -vE '^[[:space:]]*$' || true; }
 
 if [ "$DO_PACKAGES" = 1 ]; then
     command -v pacman >/dev/null 2>&1 || die "pacman not found (this setup targets Arch Linux)"
 
     mapfile -t pkgs < <(read_list "$REPO_DIR/packages/pacman.txt")
+
+    # pipewire-jack and jack2 both provide "jack" and cannot coexist. Prefer
+    # PipeWire's bridge (this setup uses PipeWire for all audio).
+    if pacman -Q jack2 >/dev/null 2>&1 && printf '%s\n' "${pkgs[@]}" | grep -qx pipewire-jack; then
+        log "Removing jack2 (conflicts with pipewire-jack)"
+        if [ "$DRY_RUN" = 1 ]; then
+            echo "   sudo pacman -Rdd --noconfirm jack2"
+        else
+            sudo pacman -Rdd --noconfirm jack2
+        fi
+    fi
+
     if [ "${#pkgs[@]}" -gt 0 ]; then
         log "Installing official packages (pacman)"
         if [ "$DRY_RUN" = 1 ]; then

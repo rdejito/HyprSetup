@@ -66,7 +66,10 @@ Press `SUPER + R` to enter resize mode.
 | `SUPER + SHIFT + C` | Reload Hyprland config |
 | `SUPER + SHIFT + E` | Exit prompt (existing power menu) |
 | `SUPER + Escape` | Lock (hyprlock, if not already running) |
-| `Print` | Screenshot with Flameshot |
+| `Print` | Screenshot with Flameshot (falls back to `~/.local/bin/screenshot region`) |
+| `SUPER + SHIFT + V` | Clipboard history (cliphist + wofi) |
+| `SUPER + W` | Wallpaper picker (wofi image menu -> hyprpaper) |
+| `SUPER + B` | Reset HDMI monitor brightness to 100% (DDC/CI) |
 
 Lock uses `SUPER + Escape` because i3 already uses both `SUPER + L` (focus up)
 and `SUPER + SHIFT + L` (move window up).
@@ -83,7 +86,8 @@ and `SUPER + SHIFT + L` (move window up).
 | `XF86AudioRaiseVolume` / `LowerVolume` | Volume +/-5% (max 100%) |
 | `XF86AudioMute` | Mute output |
 | `XF86AudioMicMute` | Mute mic |
-| `XF86MonBrightnessUp` / `Down` | Brightness +/-5% |
+| `XF86MonBrightnessUp` / `Down` | HDMI monitor brightness +/-5% (DDC/CI, eDP-1 untouched) |
+| `SUPER + XF86MonBrightnessUp` / `Down` | Laptop backlight +/-5% (`brightnessctl`) |
 | `XF86AudioPlay` / `XF86AudioPause` | Play/pause (playerctl) |
 | `XF86AudioNext` / `XF86AudioPrev` | Next / previous track |
 
@@ -97,14 +101,17 @@ These are intentionally unbound rather than mapped to something misleading:
 | Keys | i3 action | Why |
 |---|---|---|
 | `SUPER + S` | Stacking layout | Hyprland's dwindle layout has no stacking mode |
-| `SUPER + W` | Tabbed layout | Groups are not a drop-in tabbed layout |
 | `SUPER + A` | Focus parent | No parent-container focus in dwindle |
 | `SUPER + Space` | Focus tiling/floating mode | No equivalent focus-mode toggle |
 | `SUPER + SHIFT + R` | Restart i3 in place | Hyprland cannot restart without ending the session |
 
-## Removed custom bindings
+`SUPER + W` is also used as a custom binding: it opens the wofi wallpaper
+picker (Hyprland groups are not a drop-in replacement for i3's tabbed layout).
 
-The previous custom bindings for the file manager, screenshots, clipboard
-history, and scratchpad were removed to keep this an i3-style layout. They can
-be added back on non-conflicting keys later. The existing power-menu script is
-still used for i3's exit prompt (`SUPER + SHIFT + E`).
+## Unbound custom bindings
+
+The file manager and scratchpad shortcuts were intentionally removed to keep
+this an i3-style layout. The file manager is still available from the app
+launcher (`SUPER + D`) and the Waybar launcher button. Screenshots and clipboard
+history remain bound to `Print` and `SUPER + SHIFT + V`. The existing power-menu
+script is used for i3's exit prompt (`SUPER + SHIFT + E`).

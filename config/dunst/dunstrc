@@ -47,7 +47,7 @@
     sticky_history = yes
     history_length = 20
     dmenu = /usr/bin/wofi --dmenu --prompt Notifications
-    browser = /usr/bin/firefox --new-tab
+    browser = /usr/bin/xdg-open
     always_run_script = true
     title = Dunst
     class = Dunst

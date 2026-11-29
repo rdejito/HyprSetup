@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Brightness control for the HDMI monitor only.
+# The laptop panel (eDP-1) uses brightnessctl and is intentionally untouched.
+
+set -euo pipefail
+
+readonly VCP=10
+readonly STEP=5
+readonly MAX=100
+readonly MONITOR_MODEL="N2255GP"
+
+usage() {
+    printf 'Usage: %s {get|up|down|reset}\n' "${0##*/}" >&2
+}
+
+current_brightness() {
+    local value
+    value="$(ddcutil --model "$MONITOR_MODEL" getvcp "$VCP" \
+        | sed -n 's/.*current value *= *\([0-9][0-9]*\).*/\1/p')"
+
+    if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+        echo "Unable to read HDMI monitor brightness" >&2
+        return 1
+    fi
+
+    printf '%s\n' "$value"
+}
+
+set_brightness() {
+    local value="$1"
+
+    (( value < 0 )) && value=0
+    (( value > MAX )) && value=MAX
+
+    ddcutil --model "$MONITOR_MODEL" setvcp "$VCP" "$value" >/dev/null
+}
+
+case "${1:-}" in
+    get)   current_brightness ;;
+    up)    set_brightness "$(( $(current_brightness) + STEP ))" ;;
+    down)  set_brightness "$(( $(current_brightness) - STEP ))" ;;
+    reset) set_brightness "$MAX" ;;
+    *)     usage; exit 2 ;;
+esac

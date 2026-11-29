@@ -11,10 +11,10 @@ catppuccin-gtk-theme-mocha
 catppuccin-cursors-mocha
 
 # --- Optional applications ---
-brave-bin
 spotify
 vscodium-bin
 
-# --- Hardware specific: uncomment only if it matches your machine ---
-# nvidia-580xx-dkms
-# nvidia-580xx-utils
+# --- Hardware specific: enabled for this machine's GTX 1050 Ti (Pascal) ---
+# On other hardware, comment these out again and use the matching driver.
+nvidia-580xx-dkms
+nvidia-580xx-utils

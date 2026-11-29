@@ -7,7 +7,6 @@ hyprland
 hypridle
 hyprlock
 hyprpaper
-hyprsunset
 xdg-desktop-portal-hyprland
 xdg-desktop-portal-gtk
 xdg-utils
@@ -35,6 +34,7 @@ pavucontrol
 waybar
 wofi
 dunst
+libnotify # notify-send, used by the screenshot and Wi-Fi helper scripts
 kitty
 
 # --- Qt / GTK theming ---
@@ -72,8 +72,11 @@ neovim
 vim
 nano
 wget
-firefox
-dolphin
+# --- File manager (GTK, follows the Catppuccin GTK theme) ---
+thunar
+thunar-volman
+gvfs
+tumbler
 flatpak
 
 # --- Optional system extras ---

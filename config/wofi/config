@@ -14,3 +14,6 @@ allow_images=true
 image_size=32
 gtk_dark=true
 layer=overlay
+# Close the menu if focus moves elsewhere (otherwise the Waybar-triggered
+# menus can stay open forever when they never receive keyboard focus).
+close_on_focus_loss=true
