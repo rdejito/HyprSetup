@@ -22,12 +22,14 @@
 -- See https://wiki.hypr.land/configuring/core/monitors/
 hl.monitor({
     output   = "HDMI-A-1",
+--    output   = "eDP-1",
     mode     = "preferred",
     position = "0x0",
     scale    = "1",
 })
 hl.monitor({
     output   = "eDP-1",
+--   output   = "HDMI-A-1",
     mode     = "1920x1080@60",
     position = "1920x0",
     scale    = "1",
@@ -106,7 +108,7 @@ local menu        = "wofi --show drun"
 -- Autostart necessary processes (like notifications daemons, status bars, etc.)
 -- Or execute your favorite apps at launch like this:
 --
--- hl.on("hyprland.start", function () 
+-- hl.on("hyprland.start", function ()
 --   hl.exec_cmd(terminal)
 --   hl.exec_cmd("nm-applet")
 --   hl.exec_cmd("waybar & hyprpaper & your-browser")
@@ -121,7 +123,9 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("hyprpaper")
     hl.exec_cmd("hypridle")
     -- hyprsunset is intentionally not started: its gamma profile dimmed both
-    -- HDMI-A-1 and eDP-1 at 00:00. HDMI brightness is handled by DDC/CI now.
+    -- HDMI-A-1 and eDP-1 at 00:00. HDMI brightness is handled by DDC/CI,
+    -- with an optional HDMI-only CTM dimmer for extra eye relief.
+    hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/hdmi-soft-light start")
     hl.exec_cmd("wl-paste --type text --watch cliphist store")
     hl.exec_cmd("wl-paste --type image --watch cliphist store")
 end)
@@ -433,8 +437,11 @@ hl.bind(mainMod .. " + SHIFT + E", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local
 -- so use mainMod+Escape (which i3 leaves free) instead.
 hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("pidof hyprlock >/dev/null 2>&1 || hyprlock"))
 
--- Screenshot: Flameshot GUI, with the grim/slurp helper as a fallback
-hl.bind("Print", hl.dsp.exec_cmd("flameshot gui || " .. os.getenv("HOME") .. "/.local/bin/screenshot region"))
+-- Screenshots: native grim/slurp helper. Flameshot's active-monitor capture
+-- is unsupported on Wayland, so it is no longer part of these bindings.
+hl.bind("Print", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/screenshot region"))
+hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/screenshot full"))
+hl.bind(mainMod .. " + SHIFT + Print", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/screenshot window"))
 
 -- Clipboard history (cliphist watchers are started in the autostart block)
 hl.bind(mainMod .. " + SHIFT + V", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/clipboard-menu"))
@@ -485,6 +492,16 @@ local hdmiBrightness = os.getenv("HOME") .. "/.local/bin/hdmi-brightness"
 hl.bind("XF86MonBrightnessUp",   hl.dsp.exec_cmd(hdmiBrightness .. " up"),   { locked = true, repeating = true })
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(hdmiBrightness .. " down"), { locked = true, repeating = true })
 hl.bind(mainMod .. " + B",       hl.dsp.exec_cmd(hdmiBrightness .. " reset")) -- HDMI back to 100%
+
+-- HDMI-only software dimming (CTM); eDP-1 is never touched.
+local hdmiSoftLight = os.getenv("HOME") .. "/.local/bin/hdmi-soft-light"
+hl.bind(mainMod .. " + SHIFT + B", hl.dsp.exec_cmd(hdmiSoftLight .. " toggle"))
+hl.bind(mainMod .. " + ALT + XF86MonBrightnessDown", hl.dsp.exec_cmd(hdmiSoftLight .. " dimmer"), { locked = true, repeating = true })
+hl.bind(mainMod .. " + ALT + XF86MonBrightnessUp",   hl.dsp.exec_cmd(hdmiSoftLight .. " brighter"), { locked = true, repeating = true })
+-- Easier alternatives: some keyboards/layouts do not emit XF86MonBrightness*
+-- while Alt is held. These use plain punctuation keys instead.
+hl.bind(mainMod .. " + CTRL + minus", hl.dsp.exec_cmd(hdmiSoftLight .. " dimmer"), { locked = true, repeating = true })
+hl.bind(mainMod .. " + CTRL + equal", hl.dsp.exec_cmd(hdmiSoftLight .. " brighter"), { locked = true, repeating = true })
 
 -- Laptop backlight control stays on a modifier combo
 hl.bind(mainMod .. " + XF86MonBrightnessUp",   hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%+"), { locked = true, repeating = true })
@@ -545,6 +562,39 @@ hl.window_rule({
     move  = "20 monitor_h-120",
     float = true,
 })
+
+-- Browser file pickers (Facebook uploads, etc.) are xdg-desktop-portal-gtk
+-- windows. Keep them floating, centered and pinned so they cannot hide behind
+-- the browser or get lost after a workspace switch.
+hl.window_rule({
+    name  = "portal-file-dialogs",
+    match = { class = "xdg-desktop-portal-gtk" },
+
+    float  = true,
+    center = true,
+    pin    = true,
+})
+
+-- Move portal dialogs to the monitor/workspace that was focused when they
+-- opened. This catches the case where the portal ignores its parent window and
+-- would otherwise place the picker on the laptop panel while Brave is on HDMI.
+hl.on("window.open", function(w)
+    if not w or w.class ~= "xdg-desktop-portal-gtk" then
+        return
+    end
+
+    local mon = hl.get_active_monitor()
+    local ws  = hl.get_active_workspace()
+    if not mon or not ws then
+        return
+    end
+
+    hl.dispatch(hl.dsp.window.move({ window = w, monitor = mon, follow = false }))
+    hl.dispatch(hl.dsp.window.move({ window = w, workspace = ws, follow = false }))
+    hl.dispatch(hl.dsp.window.float({ window = w, action = "set" }))
+    hl.dispatch(hl.dsp.window.center({ window = w }))
+    hl.dispatch(hl.dsp.focus({ window = w }))
+end)
 
 -- Keep the Catppuccin launcher looking clean: blur behind wofi
 hl.layer_rule({
