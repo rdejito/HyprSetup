@@ -52,6 +52,7 @@ wl-clipboard
 cliphist
 brightnessctl
 ddcutil
+wayland-protocols # xdg-output XML needed by build-hdmi-ctm
 playerctl
 jq
 
@@ -78,6 +79,21 @@ thunar-volman
 gvfs
 tumbler
 flatpak
+
+# --- Video player (VLC only; codec support for Windows video formats) ---
+vlc
+vlc-plugin-ffmpeg
+vlc-plugin-ass
+vlc-plugin-freetype
+vlc-plugin-srt
+vlc-plugin-dca
+vlc-plugin-mpeg2
+
+# --- Image viewer (Wayland-native GTK4) ---
+loupe
+
+# --- Chat (official Discord client; replaces Vesktop) ---
+discord
 
 # --- Optional system extras ---
 cups

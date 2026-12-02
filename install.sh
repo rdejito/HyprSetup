@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# hyprland-setup — apply this Hyprland rice to a fresh system.
+# HyprSetup — apply this Hyprland rice to a fresh system.
 #
 # The tracked dotfiles are *symlinked* from this repo into $HOME, so editing
 # ~/.config/... edits the repo and `git status` shows your changes. Anything
@@ -98,6 +98,22 @@ done
 for src in "$REPO_DIR"/local/bin/*; do
     link "$src" "$HOME/.local/bin/$(basename "$src")"
 done
+
+# --- ~/.local/share/applications/<desktop file> ------------------------------
+mkdir -p "$HOME/.local/share/applications"
+for src in "$REPO_DIR"/local/applications/*; do
+    link "$src" "$HOME/.local/share/applications/$(basename "$src")"
+done
+
+# --- dark theme defaults (GSettings / libadwaita) -----------------------------
+# GTK3/GTK4 settings.ini files above are already dark; these keys are what
+# GTK4/libadwaita apps and portals read through dconf.
+if command -v gsettings >/dev/null 2>&1; then
+    log "Applying dark theme defaults"
+    gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true
+    gsettings set org.gnome.desktop.interface gtk-theme \
+        'catppuccin-mocha-mauve-standard+default' 2>/dev/null || true
+fi
 
 # --- cursor theme -----------------------------------------------------------
 link "$REPO_DIR/share/icons/mavuika-cursor" \

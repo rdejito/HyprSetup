@@ -1,4 +1,13 @@
-
 [Default Applications]
-x-scheme-handler/discord=vesktop.desktop
+x-scheme-handler/discord=discord.desktop
 inode/directory=thunar.desktop
+image/png=org.gnome.Loupe.desktop
+image/jpeg=org.gnome.Loupe.desktop
+image/gif=org.gnome.Loupe.desktop
+image/webp=org.gnome.Loupe.desktop
+image/avif=org.gnome.Loupe.desktop
+image/bmp=org.gnome.Loupe.desktop
+image/tiff=org.gnome.Loupe.desktop
+
+[Added Associations]
+text/markdown=codium.desktop;sublime_text.desktop;

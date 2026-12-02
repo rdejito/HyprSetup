@@ -10,7 +10,7 @@
 
     "modules-left": ["custom/launcher", "hyprland/workspaces"],
     "modules-center": ["clock"],
-    "modules-right": ["tray", "custom/network", "pulseaudio", "backlight", "battery", "custom/power"],
+    "modules-right": ["tray", "custom/network", "pulseaudio", "custom/hdmi-dim", "backlight", "battery", "custom/power"],
 
     "custom/launcher": {
         "format": "\uf009",
@@ -69,6 +69,18 @@
         "scroll-step": 5,
         "tooltip-format": "{desc}\n{volume}%",
         "on-click": "pavucontrol"
+    },
+
+    "custom/hdmi-dim": {
+        "exec": "$HOME/.local/bin/hdmi-soft-light-indicator",
+        // The script emits empty text when HDMI-A-1 is disconnected.
+        "hide-empty-text": true,
+        "return-type": "json",
+        "interval": 2,
+        "tooltip": true,
+        "on-click": "$HOME/.local/bin/hdmi-soft-light toggle",
+        "on-scroll-up": "$HOME/.local/bin/hdmi-soft-light brighter",
+        "on-scroll-down": "$HOME/.local/bin/hdmi-soft-light dimmer"
     },
 
     "backlight": {

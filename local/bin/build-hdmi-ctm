@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Generate Wayland protocol bindings and build the HDMI CTM dimmer daemon.
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+src_dir="$repo_dir/local/src/hdmi-ctm"
+xdg_xml="${XDG_OUTPUT_XML:-/usr/share/wayland-protocols/unstable/xdg-output/xdg-output-unstable-v1.xml}"
+gen_dir="${TMPDIR:-/tmp}/hdmi-ctm-generated"
+output="$HOME/.local/bin/hdmi-ctm-daemon"
+
+command -v wayland-scanner >/dev/null || { echo "build-hdmi-ctm: wayland-scanner not found" >&2; exit 1; }
+command -v cc >/dev/null || { echo "build-hdmi-ctm: cc not found" >&2; exit 1; }
+[ -f "$xdg_xml" ] || { echo "build-hdmi-ctm: $xdg_xml not found" >&2; exit 1; }
+
+mkdir -p "$gen_dir" "$(dirname "$output")"
+
+wayland-scanner client-header "$src_dir/hyprland-ctm-control-v1.xml" "$gen_dir/hyprland-ctm-control-v1-client.h"
+wayland-scanner private-code "$src_dir/hyprland-ctm-control-v1.xml" "$gen_dir/hyprland-ctm-control-v1-client.c"
+wayland-scanner client-header "$xdg_xml" "$gen_dir/xdg-output-unstable-v1-client.h"
+wayland-scanner private-code "$xdg_xml" "$gen_dir/xdg-output-unstable-v1-client.c"
+
+cc -O2 -Wall -Wextra -I"$gen_dir" -o "$output" \
+    "$src_dir/hdmi-ctm-daemon.c" \
+    "$gen_dir/hyprland-ctm-control-v1-client.c" \
+    "$gen_dir/xdg-output-unstable-v1-client.c" \
+    -lwayland-client -lm
+
+echo "build-hdmi-ctm: installed $output"

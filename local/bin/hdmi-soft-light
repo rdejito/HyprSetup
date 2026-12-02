@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# HDMI-only software dimming via Hyprland's color transform matrix protocol.
+# Unlike DDC brightness this affects rendered pixels, not the monitor backlight,
+# and it targets only the output named HDMI-A-1.
+
+set -euo pipefail
+
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+state_file="$runtime_dir/hdmi-ctm-factors"
+pid_file="$runtime_dir/hdmi-ctm.pid"
+daemon="$HOME/.local/bin/hdmi-ctm-daemon"
+target="${HDMI_CTM_OUTPUT:-HDMI-A-1}"
+log_file="/tmp/hdmi-ctm.log"
+
+usage() {
+    cat <<EOF
+Usage: hdmi-soft-light <command> [value]
+
+Commands:
+  start [r] [g] [b]   Start the dimmer daemon (default 0.70)
+  set r [g] [b]       Set RGB scale factors (0.00-1.00)
+  dim                 Set 0.55
+  soft                Set 0.80
+  dimmer              Lower current factor by 0.05
+  brighter            Raise current factor by 0.05
+  toggle              Switch between normal and 0.60
+  off                 Restore normal colors (1.00)
+  status              Show daemon and current factors
+  stop                Stop daemon; Hyprland resets the CTM
+
+Examples:
+  hdmi-soft-light set 0.60
+  hdmi-soft-light set 0.70 0.72 0.85   # slightly warmer
+EOF
+}
+
+valid_number() {
+    awk -v n="$1" 'BEGIN {
+        if (n !~ /^([0-9]+(\.[0-9]*)?|\.[0-9]+)$/) exit 1
+        if (n < 0 || n > 1) exit 1
+        exit 0
+    }'
+}
+
+write_factors() {
+    local count="$#" r g b
+    if [ "$count" -lt 1 ] || [ "$count" -gt 3 ]; then
+        echo "hdmi-soft-light: expected 1 to 3 numeric values" >&2
+        return 1
+    fi
+
+    case "$count" in
+        1)
+            valid_number "$1" || { echo "hdmi-soft-light: invalid value '$1'" >&2; return 1; }
+            r="$1"; g="$1"; b="$1"
+            ;;
+        2)
+            valid_number "$1" && valid_number "$2" || { echo "hdmi-soft-light: invalid values" >&2; return 1; }
+            r="$1"; g="$2"; b="$2"
+            ;;
+        3)
+            valid_number "$1" && valid_number "$2" && valid_number "$3" || { echo "hdmi-soft-light: invalid values" >&2; return 1; }
+            r="$1"; g="$2"; b="$3"
+            ;;
+    esac
+
+    local tmp="${state_file}.tmp.$$"
+    printf '%s %s %s\n' "$r" "$g" "$b" > "$tmp"
+    mv -f "$tmp" "$state_file"
+}
+
+ensure_daemon() {
+    local pid=""
+    if [ -f "$pid_file" ]; then
+        pid="$(cat "$pid_file" 2>/dev/null || true)"
+    fi
+
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        return 0
+    fi
+
+    if [ ! -x "$daemon" ]; then
+        echo "hdmi-soft-light: daemon missing; run $HOME/HyprSetup/local/bin/build-hdmi-ctm" >&2
+        return 1
+    fi
+
+    nohup "$daemon" "$target" > "$log_file" 2>&1 &
+    pid=$!
+    echo "$pid" > "$pid_file"
+    sleep 0.5
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "hdmi-soft-light: daemon failed to start; see $log_file" >&2
+        return 1
+    fi
+}
+
+current_first_factor() {
+    if [ -f "$state_file" ]; then
+        awk 'NR == 1 { print $1; exit }' "$state_file"
+    else
+        echo "0.70"
+    fi
+}
+
+adjust() {
+    local delta="$1" current new
+    current="$(current_first_factor)"
+    new="$(awk -v c="$current" -v d="$delta" 'BEGIN {
+        n = c + d
+        if (n < 0.25) n = 0.25
+        if (n > 1.00) n = 1.00
+        printf "%.2f", n
+    }')"
+    write_factors "$new"
+    ensure_daemon
+    echo "hdmi-soft-light: factors now $new"
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+    start)
+        shift
+        if [ ! -f "$state_file" ]; then
+            if [ "$#" -gt 0 ]; then
+                write_factors "$@"
+            else
+                write_factors "0.70"
+            fi
+        elif [ "$#" -gt 0 ]; then
+            write_factors "$@"
+        fi
+        ensure_daemon
+        echo "hdmi-soft-light: running on $target ($(cat "$state_file"))"
+        ;;
+    set)
+        shift
+        write_factors "$@"
+        ensure_daemon
+        echo "hdmi-soft-light: set to $(cat "$state_file")"
+        ;;
+    dim)
+        write_factors "0.55"
+        ensure_daemon
+        echo "hdmi-soft-light: dimmed to 0.55"
+        ;;
+    soft)
+        write_factors "0.80"
+        ensure_daemon
+        echo "hdmi-soft-light: softened to 0.80"
+        ;;
+    dimmer)
+        adjust "-0.05"
+        ;;
+    brighter)
+        adjust "0.05"
+        ;;
+    toggle)
+        current="$(current_first_factor)"
+        if awk -v c="$current" 'BEGIN { exit !(c >= 0.99) }'; then
+            write_factors "0.60"
+            echo "hdmi-soft-light: dimmed to 0.60"
+        else
+            write_factors "1.00"
+            echo "hdmi-soft-light: colors restored"
+        fi
+        ensure_daemon
+        ;;
+    off)
+        write_factors "1.00"
+        ensure_daemon
+        echo "hdmi-soft-light: colors restored"
+        ;;
+    status)
+        if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file" 2>/dev/null || echo 0)" 2>/dev/null; then
+            echo "daemon: running (pid $(cat "$pid_file"))"
+        else
+            echo "daemon: stopped"
+        fi
+        if [ -f "$state_file" ]; then
+            echo "factors: $(cat "$state_file")"
+        else
+            echo "factors: default 0.70"
+        fi
+        echo "target:  $target"
+        ;;
+    stop)
+        if [ -f "$pid_file" ]; then
+            pid="$(cat "$pid_file" 2>/dev/null || true)"
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid"
+                echo "hdmi-soft-light: stopped; CTM reset by Hyprland"
+            fi
+            rm -f "$pid_file"
+        else
+            echo "hdmi-soft-light: daemon was not running"
+        fi
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "hdmi-soft-light: unknown command '$cmd'" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

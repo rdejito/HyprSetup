@@ -87,6 +87,7 @@ tooltip label {
 
 #custom-network,
 #pulseaudio,
+#custom-hdmi-dim,
 #backlight,
 #battery {
     color: #cdd6f4;
@@ -103,6 +104,14 @@ tooltip label {
 
 #custom-network.disconnected {
     color: #f38ba8;
+}
+
+#custom-hdmi-dim.dimmed {
+    color: #f9e2af;
+}
+
+#custom-hdmi-dim.normal {
+    color: #6c7086;
 }
 
 #pulseaudio.muted {

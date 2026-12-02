@@ -1,4 +1,4 @@
-# hyprland-setup
+# HyprSetup
 
 My personal Hyprland rice (Arch Linux), packaged so it can be re-applied on a
 fresh install or a different machine. Theme is **Catppuccin Mocha** throughout.
@@ -19,13 +19,19 @@ already in the way is moved to a timestamped backup first.
 | `config/gtk-3.0`, `config/gtk-4.0` | GTK theme / cursor settings |
 | `config/qt6ct/` | Qt6 theming + Catppuccin colour scheme |
 | `config/mimeapps.list` | Default applications |
-| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `clipboard-menu`, `screenshot`, `wallpaper-picker` |
+| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `clipboard-menu`, `screenshot`, `wallpaper-picker`, `hdmi-brightness`, `hdmi-soft-light`, `hdmi-soft-light-indicator`, `build-hdmi-ctm` |
 | `share/icons/mavuika-cursor/` | Cursor theme |
 | `pictures/Wallpapers/` | Wallpapers used by `hyprpaper` and `hyprlock` |
 | `sddm/` | Custom Catppuccin SDDM login theme + installer |
 | `shell/` | `.zshrc` / `.bashrc` (linked only with `--shell`) |
 | `packages/` | Package lists for a fresh install |
 | `docs/hyprland-keybindings.md` | Full keybinding cheat sheet |
+
+Dark mode is the system default: the GTK3/GTK4 settings files request
+Catppuccin Mocha with `gtk-application-prefer-dark-theme=1`, Qt6ct enables its
+tracked Catppuccin palette, and `install.sh` sets the GSettings keys
+`color-scheme=prefer-dark` and `gtk-theme=catppuccin-mocha-mauve-standard+default`
+used by GTK4/libadwaita apps.
 
 ## Requirements
 
@@ -35,8 +41,8 @@ packages, `paru`. Internet access for packages and fonts.
 ## Quick start
 
 ```sh
-git clone <this-repo-url> ~/hyprland-setup
-cd ~/hyprland-setup
+git clone <this-repo-url> ~/HyprSetup
+cd ~/HyprSetup
 ./install.sh --dry-run     # see exactly what will happen
 ./install.sh               # link configs, scripts, cursor, wallpapers
 ```
@@ -110,7 +116,7 @@ Then `./install.sh --packages` can install the rest of the AUR packages.
 or directly:
 
 ```sh
-sudo bash ~/hyprland-setup/sddm/install.sh
+sudo bash ~/HyprSetup/sddm/install.sh
 ```
 
 It installs the theme to `/usr/share/sddm/themes/catppuccin-mocha-custom` and
@@ -140,6 +146,64 @@ Boot setup required for Wayland:
 A backup of the original files and a `rollback.sh` live in
 `~/.local/share/hyprland-setup/nvidia-backup/`.
 
+### Discord / NVIDIA PRIME workaround
+
+Driver `580.196.07` reliably hits a `nv_dma_release_sgt()` use-after-free when
+a client imports dma-bufs into `nvidia_drm`. Discord's Voice process triggered
+it and hung the compositor while PipeWire audio kept playing. Since Hyprland
+must stay on `nvidia-drm` for `HDMI-A-1`, Discord is launched by
+`local/bin/discord-software` instead of the stock desktop entry:
+
+- `DRI_PRIME=0`, Intel VA-API, no NVIDIA GBM/GLX for the app
+- forces Discord's `enableHardwareAcceleration=false` setting (the launcher
+  strips arbitrary Chromium flags)
+- desktop override lives in `local/applications/discord.desktop` and is linked
+  into `~/.local/share/applications/` by `install.sh`
+
+## HDMI brightness / eye strain
+
+The monitor's hardware backlight is controlled over DDC/CI and never touches
+`eDP-1`:
+
+```sh
+~/.local/bin/hdmi-brightness down   # brightness keys do this
+~/.local/bin/hdmi-brightness reset  # SUPER+B
+```
+
+When DDC brightness is already at its minimum, `hdmi-soft-light` applies an
+additional **per-output color transform** to `HDMI-A-1` only. It does not change
+the laptop panel and it does not use hyprsunset (which used to dim both screens).
+The daemon keeps the transform alive; if it exits, Hyprland restores normal
+colors.
+
+```sh
+~/.local/bin/build-hdmi-ctm             # build/install the CTM daemon
+~/.local/bin/hdmi-soft-light start      # autostarted at 0.70
+~/.local/bin/hdmi-soft-light set 0.55   # stronger dim
+~/.local/bin/hdmi-soft-light set 0.70 0.72 0.85  # slightly warmer
+~/.local/bin/hdmi-soft-light off        # restore normal colors
+~/.local/bin/hdmi-soft-light status
+```
+
+The Waybar module next to the volume/backlight controls shows a sun at 100% or
+a moon with the current percentage when dimmed. It is hidden while `HDMI-A-1`
+is disconnected and reappears automatically when HDMI is detected. Click it to
+toggle; scroll on it to adjust by 0.05. To restart Waybar after editing its
+config:
+
+```sh
+pkill waybar
+hyprctl dispatch "hl.dsp.exec_cmd('waybar')"
+```
+
+## Video playback
+
+VLC is the only video player. The `vlc-plugin-ffmpeg` package (with the `ass`,
+`freetype`, `srt`, `dca` and `mpeg2` plugins) provides the codecs needed for
+common Windows formats: WMV/ASF, AVI with DivX/XviD, MP4/MKV with H.264 or
+HEVC, MPEG-2 video, DTS audio and subtitles. Video file types already default
+to `vlc.desktop`.
+
 ## Keybindings
 
 `mainMod` is **SUPER** (Windows key), with an i3-style layout. See
@@ -160,6 +224,9 @@ table. Highlights:
 | `SUPER + SHIFT + V` | Clipboard history |
 | `SUPER + W` | Wallpaper picker (wofi + hyprpaper) |
 | `SUPER + B` | Reset HDMI monitor brightness to 100% |
+| `SUPER + SHIFT + B` | Toggle HDMI-only software dimming |
+| `SUPER + ALT + brightness down/up` | Lower/raise HDMI software dimming |
+| `SUPER + CTRL + -` / `=` | Lower/raise HDMI software dimming (alternative) |
 
 `~/.local/bin/screenshot` can also take `full`, `region`, or `window` as an
 argument and copies the result to the clipboard.
@@ -170,7 +237,7 @@ Because files are symlinked, just edit them normally:
 
 ```sh
 vim ~/.config/hypr/hyprland.lua      # edits the repo file
-cd ~/hyprland-setup && git add -A && git commit -m "tweak gaps"
+cd ~/HyprSetup && git add -A && git commit -m "tweak gaps"
 hyprctl reload
 ```
 
@@ -184,8 +251,8 @@ sudo pacman -S github-cli
 gh auth login
 
 # create the remote and push
-cd ~/hyprland-setup
-gh repo create hyprland-setup --public --source=. --remote=origin --push
+cd ~/HyprSetup
+gh repo create HyprSetup --public --source=. --remote=origin --push
 ```
 
 The commit author was set to a placeholder. If that is not you, fix it before

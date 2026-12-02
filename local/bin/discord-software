@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Launch official Discord without NVIDIA GPU/PRIME acceleration.
+#
+# Why: nvidia-580xx 580.196.07 has a use-after-free in nv_dma_release_sgt()
+# when a client imports dma-bufs into nvidia_drm. Discord's Voice/GPU process
+# hit that path and hung the compositor while PipeWire audio kept running.
+# Hyprland must stay on nvidia-drm because HDMI-A-1 is wired to the GTX 1050
+# Ti, so we keep GPU work off NVIDIA inside Discord instead.
+
+# Force Mesa/Intel GL/EGL/Vulkan paths and block NVIDIA PRIME/GLVND selection.
+export DRI_PRIME=0
+export __NV_PRIME_RENDER_OFFLOAD=0
+export __VK_LAYER_NV_optimus=none
+export LIBVA_DRIVER_NAME=iHD
+export VDPAU_DRIVER=va_gl
+export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+export __GLX_VENDOR_LIBRARY_NAME=mesa
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/intel_icd.json:/usr/share/vulkan/icd.d/intel_hasvk_icd.json
+unset GBM_BACKEND
+
+# Discord's launcher strips arbitrary Chromium flags, so use its own settings.
+# This makes Electron disable hardware acceleration at startup and is
+# self-healing if Discord rewrites settings.json.
+settings="$HOME/.config/discord/settings.json"
+if [ -f "$settings" ]; then
+    python3 - "$settings" <<'PY'
+import json, sys
+p = sys.argv[1]
+try:
+    with open(p) as f:
+        d = json.load(f)
+except Exception:
+    sys.exit(0)
+changed = False
+if d.get("enableHardwareAcceleration") is not False:
+    d["enableHardwareAcceleration"] = False
+    changed = True
+switches = d.get("chromiumSwitches")
+if not isinstance(switches, dict):
+    switches = {}
+# Valid Linux-relevant Discord chromiumSwitch; harmless belt-and-suspenders.
+if switches.get("force_low_power_gpu") is not True:
+    switches["force_low_power_gpu"] = True
+    changed = True
+if d.get("chromiumSwitches") != switches:
+    d["chromiumSwitches"] = switches
+    changed = True
+if changed:
+    with open(p, "w") as f:
+        json.dump(d, f, indent=2)
+PY
+fi
+
+exec /usr/bin/discord "$@"

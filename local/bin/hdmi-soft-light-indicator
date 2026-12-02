@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Waybar JSON module for the HDMI-only CTM dimmer.
+set -euo pipefail
+
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+state_file="$runtime_dir/hdmi-ctm-factors"
+pid_file="$runtime_dir/hdmi-ctm.pid"
+target="${HDMI_CTM_OUTPUT:-HDMI-A-1}"
+
+# Hide this Waybar module while the external display is disconnected.
+if ! hyprctl monitors -j 2>/dev/null \
+    | jq -e --arg target "$target" 'any(.[]; .name == $target)' >/dev/null; then
+    printf '%s\n' '{"text":"","alt":"absent","class":"absent","tooltip":"HDMI monitor is not connected"}'
+    exit 0
+fi
+
+if [ -f "$state_file" ]; then
+    read -r r g b _ < "$state_file" || true
+else
+    r=0.70 g=0.70 b=0.70
+fi
+
+# Use the brightest channel so a warmer tint still reports useful brightness.
+peak="$(awk -v r="${r:-0.70}" -v g="${g:-0.70}" -v b="${b:-0.70}" 'BEGIN {
+    m = r
+    if (g > m) m = g
+    if (b > m) m = b
+    printf "%d", m * 100 + 0.5
+}')"
+
+if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file" 2>/dev/null || echo 0)" 2>/dev/null; then
+    daemon="running"
+else
+    daemon="stopped"
+fi
+
+if [ "$peak" -ge 99 ]; then
+    printf '{"text":"\\uf185 %d%%","alt":"normal","class":"normal","tooltip":"HDMI software dimming: off (%d%%)\\nDaemon: %s\\nClick: toggle · Scroll: adjust"}\n' \
+        "$peak" "$peak" "$daemon"
+else
+    printf '{"text":"\\uf186 %d%%","alt":"dimmed","class":"dimmed","tooltip":"HDMI software dimming: %d%%\\nDaemon: %s\\nClick: toggle · Scroll: adjust"}\n' \
+        "$peak" "$peak" "$daemon"
+fi

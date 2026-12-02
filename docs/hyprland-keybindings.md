@@ -66,10 +66,15 @@ Press `SUPER + R` to enter resize mode.
 | `SUPER + SHIFT + C` | Reload Hyprland config |
 | `SUPER + SHIFT + E` | Exit prompt (existing power menu) |
 | `SUPER + Escape` | Lock (hyprlock, if not already running) |
-| `Print` | Screenshot with Flameshot (falls back to `~/.local/bin/screenshot region`) |
+| `Print` | Region screenshot via `slurp` + `grim` |
+| `SUPER + Print` | Full-screen screenshot via `grim` |
+| `SUPER + SHIFT + Print` | Active-window screenshot via `grim` |
 | `SUPER + SHIFT + V` | Clipboard history (cliphist + wofi) |
 | `SUPER + W` | Wallpaper picker (wofi image menu -> hyprpaper) |
 | `SUPER + B` | Reset HDMI monitor brightness to 100% (DDC/CI) |
+| `SUPER + SHIFT + B` | Toggle HDMI-only software dimming (CTM) |
+| `SUPER + ALT + XF86MonBrightnessDown` / `Up` | HDMI software dimming -/+ 0.05 |
+| `SUPER + CTRL + minus` / `equal` | HDMI software dimming -/+ 0.05 (alternative) |
 
 Lock uses `SUPER + Escape` because i3 already uses both `SUPER + L` (focus up)
 and `SUPER + SHIFT + L` (move window up).
@@ -90,6 +95,9 @@ and `SUPER + SHIFT + L` (move window up).
 | `SUPER + XF86MonBrightnessUp` / `Down` | Laptop backlight +/-5% (`brightnessctl`) |
 | `XF86AudioPlay` / `XF86AudioPause` | Play/pause (playerctl) |
 | `XF86AudioNext` / `XF86AudioPrev` | Next / previous track |
+
+The Waybar HDMI dim indicator (`sun`/`moon`) toggles on click and adjusts on
+scroll, in addition to the keybinds above.
 
 Note: volume, brightness, and media keys use `locked = true` (work on the
 lock screen); volume/brightness keys repeat when held.
@@ -112,6 +120,7 @@ picker (Hyprland groups are not a drop-in replacement for i3's tabbed layout).
 
 The file manager and scratchpad shortcuts were intentionally removed to keep
 this an i3-style layout. The file manager is still available from the app
-launcher (`SUPER + D`) and the Waybar launcher button. Screenshots and clipboard
-history remain bound to `Print` and `SUPER + SHIFT + V`. The existing power-menu
+launcher (`SUPER + D`) and the Waybar launcher button. Screenshots remain bound
+to `Print`, `SUPER + Print`, and `SUPER + SHIFT + Print`; clipboard history stays
+on `SUPER + SHIFT + V`. The existing power-menu
 script is used for i3's exit prompt (`SUPER + SHIFT + E`).

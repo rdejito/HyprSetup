@@ -575,25 +575,56 @@ hl.window_rule({
     pin    = true,
 })
 
--- Move portal dialogs to the monitor/workspace that was focused when they
--- opened. This catches the case where the portal ignores its parent window and
--- would otherwise place the picker on the laptop panel while Brave is on HDMI.
+-- Track the last focused non-portal window. Portal pickers take focus as soon
+-- as they open, so hl.get_active_monitor()/get_active_workspace() at that point
+-- describe the monitor the portal picked (often HDMI), not the app that asked
+-- for the picker. The app is the right reference.
+local last_normal_addr = nil
+
+hl.on("window.active", function(w)
+    if w and w.class ~= "xdg-desktop-portal-gtk" then
+        last_normal_addr = w.address
+    end
+end)
+
+-- Move portal dialogs (browser uploads, Wordcraft save-as, etc.) to the
+-- monitor/workspace of the app that requested them, and keep them floating,
+-- pinned and centered so they cannot hide or get lost.
+local function place_portal_window(addr)
+    local win = hl.get_window(addr)
+    if not win then
+        return
+    end
+
+    local ref = last_normal_addr and hl.get_window(last_normal_addr) or nil
+    local mon = (ref and ref.monitor) or hl.get_active_monitor()
+    local ws  = (ref and ref.workspace) or hl.get_active_workspace()
+    if not mon or not ws then
+        return
+    end
+
+    hl.dispatch(hl.dsp.window.move({ window = win, monitor = mon, follow = false }))
+    hl.dispatch(hl.dsp.window.move({ window = win, workspace = ws, follow = false }))
+    hl.dispatch(hl.dsp.window.float({ window = win, action = "set" }))
+    hl.dispatch(hl.dsp.window.pin({ window = win }))
+    hl.dispatch(hl.dsp.window.center({ window = win }))
+    hl.dispatch(hl.dsp.focus({ window = win }))
+end
+
 hl.on("window.open", function(w)
     if not w or w.class ~= "xdg-desktop-portal-gtk" then
         return
     end
 
-    local mon = hl.get_active_monitor()
-    local ws  = hl.get_active_workspace()
-    if not mon or not ws then
+    -- The portal sizes/positions itself right after the window opens, which
+    -- overrides anything dispatched inline. Re-apply once it has settled.
+    local addr = w.address
+    if not addr then
         return
     end
-
-    hl.dispatch(hl.dsp.window.move({ window = w, monitor = mon, follow = false }))
-    hl.dispatch(hl.dsp.window.move({ window = w, workspace = ws, follow = false }))
-    hl.dispatch(hl.dsp.window.float({ window = w, action = "set" }))
-    hl.dispatch(hl.dsp.window.center({ window = w }))
-    hl.dispatch(hl.dsp.focus({ window = w }))
+    hl.timer(function()
+        place_portal_window(addr)
+    end, { timeout = 250, type = "oneshot" })
 end)
 
 -- Keep the Catppuccin launcher looking clean: blur behind wofi
