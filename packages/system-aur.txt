@@ -2,7 +2,6 @@
 # captured from (2026-11-18). For reference only.
 # Generated with: pacman -Qqem
 
-ai.storyteller.artcraft-launcher
 ai.storyteller.deckcraft
 ai.storyteller.gridcraft
 ai.storyteller.wordcraft

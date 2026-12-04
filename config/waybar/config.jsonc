@@ -2,15 +2,15 @@
     "layer": "top",
     "position": "top",
     "height": 38,
-    "spacing": 6,
-    "margin-top": 6,
-    "margin-left": 10,
-    "margin-right": 10,
+    "spacing": 2,
+    "margin-top": 2,
+    "margin-left": 8,
+    "margin-right": 8,
     "margin-bottom": 0,
 
     "modules-left": ["custom/launcher", "hyprland/workspaces"],
     "modules-center": ["clock"],
-    "modules-right": ["tray", "custom/network", "pulseaudio", "custom/hdmi-dim", "backlight", "battery", "custom/power"],
+    "modules-right": ["tray", "custom/bluetooth", "custom/network", "pulseaudio", "custom/hdmi-dim", "backlight", "battery", "custom/power"],
 
     "custom/launcher": {
         "format": "\uf009",
@@ -50,6 +50,15 @@
         "icon-size": 18,
         "spacing": 10,
         "show-passive-items": true
+    },
+
+    "custom/bluetooth": {
+        "exec": "$HOME/.local/bin/bluetooth-status",
+        "return-type": "json",
+        "interval": 5,
+        "tooltip": true,
+        "on-click": "$HOME/.local/bin/bluetooth-menu",
+        "on-click-right": "kitty -e bluetoothctl"
     },
 
     "custom/network": {

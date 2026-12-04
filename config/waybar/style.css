@@ -86,6 +86,7 @@ tooltip label {
 }
 
 #custom-network,
+#custom-bluetooth,
 #pulseaudio,
 #custom-hdmi-dim,
 #backlight,
@@ -104,6 +105,19 @@ tooltip label {
 
 #custom-network.disconnected {
     color: #f38ba8;
+}
+
+#custom-bluetooth.on {
+    color: #89b4fa;
+}
+
+#custom-bluetooth.connected,
+#custom-bluetooth.connected-multi {
+    color: #89b4fa;
+}
+
+#custom-bluetooth.off {
+    color: #6c7086;
 }
 
 #custom-hdmi-dim.dimmed {

@@ -16,6 +16,36 @@ esc() {
     printf '%s' "$s"
 }
 
+# Return the captive-portal URL, or a plain HTTP page that the portal will
+# intercept if it does not advertise a redirect.
+portal_url() {
+    local url
+    url=$(curl -m 6 -sS -o /dev/null -w '%{redirect_url}' \
+        http://captive.apple.com/hotspot-detect.html 2>/dev/null)
+    printf '%s' "${url:-http://neverssl.com}"
+}
+
+open_portal() {
+    local url
+    url=$(portal_url)
+    notify "Sign in to Wi-Fi" "Opening ${url}"
+    command -v xdg-open >/dev/null 2>&1 && xdg-open "$url" >/dev/null 2>&1 &
+}
+
+# NetworkManager only reports "portal"; nothing on Hyprland opens the login
+# page automatically, so wait for the connectivity check and launch it.
+wait_for_portal() {
+    local state i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        state=$(nmcli -g CONNECTIVITY general 2>/dev/null)
+        case "$state" in
+            portal) open_portal; return 0 ;;
+            full) return 0 ;;
+        esac
+        sleep 1
+    done
+}
+
 wifi_state=$(nmcli -t -f WIFI general 2>/dev/null | cut -d: -f2)
 wifi_dev=$(nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null |
     awk -F: '$2=="wifi" && $3=="connected"{print $1; exit}')
@@ -36,6 +66,9 @@ fi
 
 if [ -n "${active_ssid:-}" ]; then
     add "  Disconnect from $(esc "$active_ssid")" "disconnect"
+fi
+if [ "$(nmcli -g CONNECTIVITY general 2>/dev/null)" = "portal" ]; then
+    add "  Sign in to network" "portal"
 fi
 add "  Network settings" "settings"
 lines+=("────────────────────────")
@@ -67,7 +100,8 @@ if [ "$wifi_state" = "enabled" ]; then
         use_of[$ssid]=$inuse
     done < <(nmcli -t --escape no -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list 2>/dev/null)
 
-    while IFS=$'\t' read -r inuse signal security ssid; do
+    sep=$'\x1f'
+    while IFS="$sep" read -r inuse signal security ssid; do
         [ -z "$ssid" ] && continue
         if [ "$inuse" = "*" ]; then
             add "$(printf '\uf00c')  $(esc "$ssid")   ${signal}%" "noop"
@@ -77,8 +111,8 @@ if [ "$wifi_state" = "enabled" ]; then
             add "   $(esc "$ssid")   ${signal}%${lock}" "connect|$ssid|$security"
         fi
     done < <(for ssid in "${!sig_of[@]}"; do
-        printf '%s\t%s\t%s\t%s\n' "${use_of[$ssid]}" "${sig_of[$ssid]}" "${sec_of[$ssid]}" "$ssid"
-    done | sort -t$'\t' -k1,1r -k2,2nr)
+        printf '%s%s%s%s%s%s%s\n' "${use_of[$ssid]}" "$sep" "${sig_of[$ssid]}" "$sep" "${sec_of[$ssid]}" "$sep" "$ssid"
+    done | sort -t"$sep" -k1,1r -k2,2nr)
 fi
 
 if [ "${1:-}" = "--print" ]; then
@@ -101,6 +135,9 @@ case "$act" in
     disconnect)
         nmcli device disconnect "$wifi_dev" && notify "Disconnected from $active_ssid"
         ;;
+    portal)
+        open_portal
+        ;;
     settings)
         nm-connection-editor >/dev/null 2>&1 &
         ;;
@@ -110,8 +147,10 @@ case "$act" in
         IFS='|' read -r _ ssid security <<<"$act"
         if [ -n "$security" ] && [ "$security" != "--" ]; then
             kitty -e sh -c 'nmcli --ask device wifi connect "$0"; printf "\nPress any key to close..."; read -rn1' "$ssid"
+            wait_for_portal
         elif nmcli device wifi connect "$ssid" >/dev/null 2>&1; then
             notify "Connected to $ssid"
+            wait_for_portal
         else
             notify "Could not connect to $ssid"
         fi
