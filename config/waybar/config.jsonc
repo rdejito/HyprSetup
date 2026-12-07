@@ -13,7 +13,7 @@
     "modules-right": ["tray", "custom/bluetooth", "custom/network", "pulseaudio", "custom/hdmi-dim", "backlight", "battery", "custom/power"],
 
     "custom/launcher": {
-        "format": "\uf009",
+        "format": "\uf303",
         "tooltip": false,
         "on-click": "wofi --show drun",
         "on-click-right": "kitty"
@@ -56,9 +56,10 @@
         "exec": "$HOME/.local/bin/bluetooth-status",
         "return-type": "json",
         "interval": 5,
+        "signal": 8,
         "tooltip": true,
         "on-click": "$HOME/.local/bin/bluetooth-menu",
-        "on-click-right": "kitty -e bluetoothctl"
+        "on-click-right": "$HOME/.local/bin/bluetooth-toggle"
     },
 
     "custom/network": {

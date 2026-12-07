@@ -2,6 +2,8 @@
 # Waybar bluetooth indicator (JSON)
 set -u
 
+TIMEOUT=4
+
 jesc() {
     local s=$1
     s=${s//\\/\\\\}
@@ -14,23 +16,62 @@ if ! systemctl is-active --quiet bluetooth 2>/dev/null; then
     exit 0
 fi
 
-powered=$(bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/{print $2; exit}')
+powered=$(timeout "$TIMEOUT" bluetoothctl show 2>/dev/null |
+    awk -F': ' '/Powered:/{print $2; exit}' || true)
 if [ "${powered:-no}" != "yes" ]; then
     printf '{"text":"\\uf294","tooltip":"Bluetooth off","class":"off"}\n'
     exit 0
 fi
 
-mapfile -t connected < <(bluetoothctl devices Connected 2>/dev/null | cut -d' ' -f3-)
-count=${#connected[@]}
+# BlueZ exposes charge for devices that report a battery level (most headsets,
+# earbuds, mice and keyboards) as org.bluez.Battery1 on the device object.
+bt_paths=()
+if command -v busctl >/dev/null 2>&1; then
+    mapfile -t bt_paths < <(
+        timeout "$TIMEOUT" busctl --system tree org.bluez 2>/dev/null |
+            grep -oE '/org/bluez/hci[0-9]+/dev_([0-9A-F]{2}_)+[0-9A-F]{2}' |
+            sort -u
+    )
+fi
 
+battery_for() {
+    local mac=${1^^} path pct
+    [ "${#bt_paths[@]}" -gt 0 ] || return 0
+    path=$(printf '%s\n' "${bt_paths[@]}" |
+        grep -i "/dev_${mac//:/_}$" | head -1)
+    [ -n "$path" ] || return 0
+    pct=$(timeout "$TIMEOUT" busctl --system get-property org.bluez "$path" \
+        org.bluez.Battery1 Percentage 2>/dev/null | awk '{print $2}')
+    [ -n "$pct" ] && printf '%s' "$pct"
+}
+
+devs=()
+while IFS=$'\t' read -r mac name; do
+    [ -n "$mac" ] || continue
+    devs+=("$mac"$'\t'"${name:-$mac}")
+done < <(
+    timeout "$TIMEOUT" bluetoothctl devices Connected 2>/dev/null |
+        sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' |
+        sed -nE 's/^Device ([0-9A-Fa-f:]{17})([[:space:]]+)?(.*)$/\1\t\3/p'
+)
+
+count=${#devs[@]}
 if [ "$count" -eq 0 ]; then
     printf '{"text":"\\uf294","tooltip":"Bluetooth on\\nNo devices connected","class":"on"}\n'
-else
-    tip="Bluetooth on"
-    for dev in "${connected[@]}"; do
-        tip="${tip}\\n$(jesc "$dev")"
-    done
-    cls="connected"
-    [ "$count" -gt 1 ] && cls="connected-multi"
-    printf '{"text":"\\uf294","tooltip":"%s","class":"%s"}\n' "$tip" "$cls"
+    exit 0
 fi
+
+tip="Bluetooth on\\n${count} device(s) connected"
+for entry in "${devs[@]}"; do
+    mac=${entry%%$'\t'*}
+    dev=${entry#*$'\t'}
+    pct=$(battery_for "$mac")
+    if [ -n "$pct" ]; then
+        tip="${tip}\\n$(jesc "$dev") — ${pct}%"
+    else
+        tip="${tip}\\n$(jesc "$dev")"
+    fi
+done
+cls="connected"
+[ "$count" -gt 1 ] && cls="connected-multi"
+printf '{"text":"\\uf294","tooltip":"%s","class":"%s"}\n' "$tip" "$cls"

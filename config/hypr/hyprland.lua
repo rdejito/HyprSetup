@@ -118,6 +118,9 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("waybar")
     -- nm-applet is not autostarted: its tray menu hides toggle state, so
     -- network management is handled by custom/network (network-status/menu).
+    -- blueman-applet is the pairing agent (passkey/PIN dialogs) for the
+    -- custom/bluetooth module; its tray icon is disabled in install.sh.
+    hl.exec_cmd("blueman-applet")
     hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
     hl.exec_cmd("dunst")
     hl.exec_cmd("hyprpaper")
@@ -446,7 +449,8 @@ hl.bind(mainMod .. " + SHIFT + Print", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.l
 -- Clipboard history (cliphist watchers are started in the autostart block)
 hl.bind(mainMod .. " + SHIFT + V", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/clipboard-menu"))
 
--- Wallpaper picker (wofi images -> hyprpaper); i3 uses SUPER+W for tabbed layout
+-- Wallpaper picker (wofi images -> hyprpaper). i3's SUPER+W tabbed layout has
+-- no dwindle equivalent; SUPER+W is used for the wallpaper picker instead.
 hl.bind(mainMod .. " + W", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/wallpaper-picker"))
 
 -- Resize mode (i3: $mod+r). Enter with mainMod+r, leave with Return/Escape
@@ -477,7 +481,7 @@ hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
 -- i3 bindings with no sane Hyprland/dwindle equivalent are intentionally left
 -- unbound instead of being mapped to something misleading:
---   mainMod+S (stacking), mainMod+W (tabbed), mainMod+A (focus parent),
+--   mainMod+S (stacking), mainMod+A (focus parent),
 --   mainMod+space (focus tiling/floating mode), mainMod+Shift+R (restart).
 -- Hyprland cannot restart in place without ending the session.
 

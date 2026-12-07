@@ -20,6 +20,7 @@ network-manager-applet
 wpa_supplicant
 bluez
 bluez-utils
+blueman
 
 # --- Audio (PipeWire) ---
 pipewire

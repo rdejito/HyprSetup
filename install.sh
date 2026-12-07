@@ -113,6 +113,13 @@ if command -v gsettings >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true
     gsettings set org.gnome.desktop.interface gtk-theme \
         'catppuccin-mocha-mauve-standard+default' 2>/dev/null || true
+
+    # blueman-applet runs only as the BlueZ pairing agent; the Waybar
+    # custom/bluetooth module is the UI, so hide Blueman's tray icons.
+    if command -v blueman-applet >/dev/null 2>&1; then
+        gsettings set org.blueman.general plugin-list \
+            "['!StatusNotifierItem', '!StatusIcon']" 2>/dev/null || true
+    fi
 fi
 
 # --- cursor theme -----------------------------------------------------------

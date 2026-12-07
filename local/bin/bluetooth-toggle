@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-powered=$(bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/{print $2; exit}')
+# "|| true" guards against SIGPIPE: awk exits after the Powered line, which can
+# make bluetoothctl fail under `pipefail` and abort the script before toggling.
+powered=$(timeout 5 bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/{print $2; exit}' || true)
 if [ "${powered:-no}" = "yes" ]; then
     bluetoothctl power off >/dev/null
 else
     bluetoothctl power on >/dev/null
 fi
+# Refresh the Waybar indicator immediately (custom/bluetooth uses "signal": 8).
+pkill -RTMIN+8 waybar >/dev/null 2>&1 || true

@@ -19,7 +19,7 @@ already in the way is moved to a timestamped backup first.
 | `config/gtk-3.0`, `config/gtk-4.0` | GTK theme / cursor settings |
 | `config/qt6ct/` | Qt6 theming + Catppuccin colour scheme |
 | `config/mimeapps.list` | Default applications |
-| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `clipboard-menu`, `screenshot`, `wallpaper-picker`, `hdmi-brightness`, `hdmi-soft-light`, `hdmi-soft-light-indicator`, `build-hdmi-ctm` |
+| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `bluetooth-menu`, `bluetooth-status`, `bluetooth-toggle`, `clipboard-menu`, `screenshot`, `wallpaper-picker`, `hdmi-brightness`, `hdmi-soft-light`, `hdmi-soft-light-indicator`, `build-hdmi-ctm` |
 | `share/icons/mavuika-cursor/` | Cursor theme |
 | `pictures/Wallpapers/` | Wallpapers used by `hyprpaper` and `hyprlock` |
 | `sddm/` | Custom Catppuccin SDDM login theme + installer |
@@ -196,6 +196,38 @@ pkill waybar
 hyprctl dispatch "hl.dsp.exec_cmd('waybar')"
 ```
 
+## Bluetooth
+
+Bluetooth uses BlueZ (`bluez` + `bluez-utils`) plus Blueman (`blueman`) and
+three Waybar helpers:
+
+- **Left-click the icon** opens `bluetooth-menu`: turn the radio on/off,
+  connect or disconnect a known device, pair a device that is not paired yet,
+  scan for new devices, or open Blueman's Bluetooth Manager.
+- **Right-click the icon** runs `bluetooth-toggle` to turn the radio on/off.
+- `bluetooth-status` supplies the icon, tooltip and CSS class. The tooltip
+  lists each connected device with its battery percentage when the device
+  reports one. It polls every 5s and refreshes immediately after a menu action.
+
+`blueman-applet` starts at login only to provide BlueZ's pairing agent, so
+passkey/PIN prompts appear in a GUI dialog instead of a terminal. Its tray icon
+is disabled in `install.sh` (`org.blueman.general plugin-list`), keeping
+`custom/bluetooth` as the single Bluetooth indicator. If the menu cannot finish
+a pairing it opens `blueman-manager`, which is also available from the menu's
+"Open Bluetooth Manager" row.
+
+Keep a new device in pairing mode while scanning. Devices BlueZ already knows
+show up in the main menu; an unpaired one goes through the proper pair flow
+instead of a bare `connect`, so you are not left with a `Trusted: yes` /
+`Paired: no` half-pair.
+
+The menu can be inspected without opening wofi:
+
+```sh
+~/.local/bin/bluetooth-menu --print
+~/.local/bin/bluetooth-menu --parse-scan < scan.log   # debug a saved scan log
+```
+
 ## Video playback
 
 VLC is the only video player. The `vlc-plugin-ffmpeg` package (with the `ass`,
@@ -220,7 +252,7 @@ table. Highlights:
 | `SUPER + 1..0` | Switch workspace |
 | `SUPER + R` | Resize mode |
 | `SUPER + Escape` | Lock |
-| `Print` | Screenshot (Flameshot, with grim/slurp fallback) |
+| `Print` / `SUPER + Print` / `SUPER + SHIFT + Print` | Screenshot region / full / window (grim/slurp via `~/.local/bin/screenshot`; Flameshot is not bound) |
 | `SUPER + SHIFT + V` | Clipboard history |
 | `SUPER + W` | Wallpaper picker (wofi + hyprpaper) |
 | `SUPER + B` | Reset HDMI monitor brightness to 100% |

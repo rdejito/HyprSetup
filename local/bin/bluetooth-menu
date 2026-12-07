@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
 # Bluetooth launcher menu for the Waybar bluetooth indicator.
-# Run with --print to dump the generated menu without opening wofi.
+#
+#   bluetooth-menu               open the wofi menu
+#   bluetooth-menu --print       dump the generated menu without opening wofi
+#   bluetooth-menu --parse-scan  parse a saved `bluetoothctl scan on` log from
+#                                stdin into "mac<TAB>name<TAB>rssi" rows
 set -u
 
+TIMEOUT=5
+SCAN_SECONDS=8
+WAYBAR_SIGNAL=8
+
 notify() {
-    command -v notify-send >/dev/null 2>&1 && notify-send -a "Bluetooth" "$@"
+    command -v notify-send >/dev/null 2>&1 && notify-send -a "Bluetooth" "$@" || true
+}
+
+strip_ansi() { sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
+
+# Ask Waybar to re-run custom/bluetooth right away instead of waiting for the
+# next poll interval (the module sets "signal": 8).
+refresh_waybar() {
+    pkill -RTMIN+"$WAYBAR_SIGNAL" waybar >/dev/null 2>&1 || true
 }
 
 # wofi runs with allow_markup=true, so escape pango markup characters.
@@ -16,68 +32,169 @@ esc() {
     printf '%s' "$s"
 }
 
+# Remove the temp scan log even if we exit early.
+scan_tmp=""
+cleanup() { if [ -n "$scan_tmp" ]; then rm -f "$scan_tmp"; fi; }
+trap cleanup EXIT
+
+# bluetoothctl devices [filter] -> "mac<TAB>name"
+list_bt_devices() {
+    timeout "$TIMEOUT" bluetoothctl devices "$@" 2>/dev/null |
+        strip_ansi |
+        sed -nE 's/^Device ([0-9A-Fa-f:]{17})([[:space:]]+)?(.*)$/\1\t\3/p'
+}
+
+# parse_scan turns a scan log into "mac<TAB>name<TAB>rssi" rows.
+#
+# BlueZ usually announces a device as
+#   [NEW] Device <mac> <mac-with-dashes>
+# and only later reports the real name with
+#   [CHG] Device <mac> Name: ...
+# so update a per-MAC map instead of keeping the first sighting.
+parse_scan() {
+    local line kind rest mac field name
+    declare -A name_of=() rssi_of=()
+
+    while IFS= read -r line; do
+        line=${line%$'\r'}
+        case $line in
+            "[NEW] Device "*) kind=new ;;
+            "[CHG] Device "*) kind=chg ;;
+            *) continue ;;
+        esac
+
+        rest=${line#*Device }
+        mac=${rest%% *}
+        [[ $mac =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || continue
+
+        field=${rest#"$mac"}
+        field=${field# }
+
+        if [ "$kind" = new ]; then
+            case $field in
+                "") : ;;
+                "RSSI: "*|"TxPower: "*|"ManufacturerData"*|"ServiceData"*|"UUIDs: "*|"Class: "*|"Icon: "*|"Connected: "*|"Paired: "*|"Trusted: "*|"Blocked: "*|"AdvertisingFlags"*|"Appearance: "*|"Modalias: "*|"WakeAllowed: "*|"LegacyPairing: "*)
+                    ;;
+                *) name_of[$mac]=$field ;;
+            esac
+        else
+            case $field in
+                "Name: "*)  name_of[$mac]=${field#Name: } ;;
+                "Alias: "*) name_of[$mac]=${field#Alias: } ;;
+                "RSSI: "*)
+                    [[ $field =~ \((-?[0-9]+)\)$ ]] && rssi_of[$mac]=${BASH_REMATCH[1]}
+                    ;;
+            esac
+        fi
+    done
+
+    for mac in "${!name_of[@]}"; do
+        name=${name_of[$mac]}
+        [ -n "$name" ] || continue
+        # Drop the dashed-MAC placeholder BlueZ uses for unnamed devices.
+        [ "${name^^}" = "${mac//:/-}" ] && continue
+        [ "${name^^}" = "${mac^^}" ] && continue
+        printf '%s\t%s\t%s\n' "$mac" "$name" "${rssi_of[$mac]:-}"
+    done
+}
+
+if [ "${1:-}" = "--parse-scan" ]; then
+    parse_scan
+    exit 0
+fi
+
 bt_active=$(systemctl is-active bluetooth 2>/dev/null || true)
 powered=no
 if [ "$bt_active" = "active" ]; then
-    powered=$(timeout 5 bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/{print $2; exit}')
+    powered=$(timeout "$TIMEOUT" bluetoothctl show 2>/dev/null |
+        awk -F': ' '/Powered:/{print $2; exit}' || true)
     powered=${powered:-no}
 fi
 
-declare -A action=()
+declare -A connected=() paired=() name_of=() scan_name=()
+# Only talk to the device cache when it can actually answer; bluetoothctl
+# blocks while waiting for an inactive bluetoothd.
+if [ "$bt_active" = "active" ] && [ "$powered" = "yes" ]; then
+    while IFS=$'\t' read -r mac name; do
+        [ -n "$mac" ] && connected[$mac]=1
+    done < <(list_bt_devices Connected)
+    while IFS=$'\t' read -r mac name; do
+        [ -n "$mac" ] && paired[$mac]=1
+    done < <(list_bt_devices Paired)
+    while IFS=$'\t' read -r mac name; do
+        [ -n "$mac" ] || continue
+        # BlueZ uses a MAC-with-dashes placeholder when it has no name yet.
+        if [ -z "$name" ] || [ "${name^^}" = "${mac//:/-}" ]; then
+            name=$mac
+        fi
+        name_of[$mac]=$name
+    done < <(list_bt_devices)
+
+    for mac in "${!connected[@]}" "${!paired[@]}"; do
+        [ -n "${name_of[$mac]:-}" ] || name_of[$mac]=$mac
+    done
+fi
+
+# Devices can share a name (two pairs of earbuds); append a MAC tail so each
+# menu row maps to exactly one action.
+declare -A name_count=()
+for mac in "${!name_of[@]}"; do
+    n=${name_of[$mac]}
+    name_count["$n"]=$(( ${name_count["$n"]:-0} + 1 ))
+done
+
+display_name() {
+    local mac=$1 name=${name_of[$1]} hex
+    if [ "${name_count["$name"]:-1}" -gt 1 ]; then
+        hex=${mac//:/}
+        printf '%s · %s' "$name" "${hex: -4}"
+    else
+        printf '%s' "$name"
+    fi
+}
+
 lines=()
+acts=()
 add() {
     lines+=("$1")
-    action["$1"]="$2"
+    acts+=("$2")
 }
 
 if [ "$bt_active" != "active" ]; then
-    add "  Bluetooth service is not active" "noop"
-    add "  Open bluetoothctl" "bluetoothctl"
+    add "  Start Bluetooth service" "start-service"
+    add "  Open Bluetooth Manager" "manager"
 elif [ "$powered" = "yes" ]; then
     add "  Turn Bluetooth off" "power-off"
     add "  Scan and pair device..." "scan-pair"
-    add "  Open bluetoothctl" "bluetoothctl"
+    add "  Open Bluetooth Manager" "manager"
 else
     add "  Turn Bluetooth on" "power-on"
-    add "  Open bluetoothctl" "bluetoothctl"
+    add "  Open Bluetooth Manager" "manager"
 fi
-lines+=("────────────────────────")
+add "────────────────────────" "noop"
 
 if [ "$bt_active" = "active" ] && [ "$powered" = "yes" ]; then
-    declare -A connected=() name_of=()
-
-    while IFS= read -r line; do
-        [[ "$line" == Device\ * ]] || continue
-        rest=${line#Device }
-        mac=${rest%% *}
-        name=${rest#"$mac" }
-        [ -n "$mac" ] || continue
-        connected["$mac"]=1
-        name_of["$mac"]=${name:-$mac}
-    done < <(timeout 5 bluetoothctl devices Connected 2>/dev/null)
-
-    while IFS= read -r line; do
-        [[ "$line" == Device\ * ]] || continue
-        rest=${line#Device }
-        mac=${rest%% *}
-        name=${rest#"$mac" }
-        [ -n "$mac" ] || continue
-        [ -n "${name_of[$mac]:-}" ] || name_of["$mac"]=${name:-$mac}
-    done < <(timeout 5 bluetoothctl devices 2>/dev/null)
-
-    while IFS=$'\t' read -r is_conn name mac; do
+    while IFS=$'\t' read -r group disp mac; do
         [ -z "$mac" ] && continue
-        if [ "$is_conn" = "1" ]; then
-            add "$(printf '\uf00c')  $(esc "$name")" "disconnect|$mac|$name"
+        raw=${name_of[$mac]}
+        if [ "$group" = 0 ]; then
+            add "$(printf '\uf00c')  $(esc "$disp")" "disconnect|$mac"
+        elif [ "$group" = 1 ]; then
+            add "   $(esc "$disp")" "connect|$mac"
         else
-            add "   $(esc "$name")" "connect|$mac|$name"
+            add "   $(esc "$disp")" "pair|$mac"
         fi
     done < <(
         for mac in "${!name_of[@]}"; do
-            name=${name_of[$mac]:-$mac}
-            is_conn=${connected[$mac]:-0}
-            printf '%s\t%s\t%s\n' "$is_conn" "$name" "$mac"
-        done | sort -t$'\t' -k1,1r -k2,2f
+            if [ "${connected[$mac]:-0}" = 1 ]; then
+                group=0
+            elif [ "${paired[$mac]:-0}" = 1 ]; then
+                group=1
+            else
+                group=2
+            fi
+            printf '%s\t%s\t%s\n' "$group" "$(display_name "$mac")" "$mac"
+        done | sort -t$'\t' -k1,1n -k2,2f
     )
 fi
 
@@ -90,8 +207,146 @@ choice=$(printf '%s\n' "${lines[@]}" |
     wofi --dmenu --show dmenu --prompt "Bluetooth" --width 460 --height 520) || exit 0
 [ -z "${choice:-}" ] && exit 0
 
-act=${action["$choice"]:-}
+act=""
+for i in "${!lines[@]}"; do
+    if [ "${lines[$i]}" = "$choice" ]; then
+        act=${acts[$i]}
+        break
+    fi
+done
+
+# GUI fallback. Blueman's applet provides the BlueZ pairing agent, so
+# passkey/PIN prompts appear in a dialog instead of a terminal.
+open_manager() {
+    command -v blueman-manager >/dev/null 2>&1 || {
+        notify "Bluetooth Manager is not installed" "Install the blueman package"
+        return 1
+    }
+    setsid blueman-manager >/dev/null 2>&1 &
+}
+
+# blueman-applet registers the pairing agent at login; start it if this menu
+# was opened before autostart finished (or after the user closed it).
+ensure_agent() {
+    command -v blueman-applet >/dev/null 2>&1 || return 0
+    pgrep -x blueman-applet >/dev/null 2>&1 && return 0
+    setsid blueman-applet >/dev/null 2>&1 &
+    sleep 1
+}
+
+# Give BlueZ a few seconds to finish the connection handshake.
+wait_connected() {
+    local mac=$1 i
+    for i in 1 2 3 4 5; do
+        timeout "$TIMEOUT" bluetoothctl info "$mac" 2>/dev/null |
+            grep -q 'Connected: yes' && return 0
+        sleep 1
+    done
+    return 1
+}
+
+pair_and_connect() {
+    local mac=$1 name=$2
+    ensure_agent
+    notify "Pairing with $name" "Confirm the prompt on the device if one appears"
+    printf 'pair %s\nquit\n' "$mac" |
+        timeout 60 bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1 || true
+
+    if ! timeout "$TIMEOUT" bluetoothctl info "$mac" 2>/dev/null | grep -q 'Paired: yes'; then
+        notify "Could not pair with $name" "Opening Bluetooth Manager..."
+        open_manager
+        return 1
+    fi
+
+    # Trust only after the pair succeeded; doing it first is what left devices
+    # in a "Trusted: yes / Paired: no" half-pair state.
+    printf 'trust %s\nconnect %s\nquit\n' "$mac" "$mac" |
+        timeout 25 bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1 || true
+    if wait_connected "$mac"; then
+        notify "Connected to $name"
+    else
+        notify "Paired with $name" "The device did not connect automatically"
+    fi
+}
+
+connect_device() {
+    local mac=$1 name=$2
+    printf 'connect %s\nquit\n' "$mac" |
+        timeout 25 bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1 || true
+    if wait_connected "$mac"; then
+        notify "Connected to $name"
+    else
+        notify "Could not connect to $name" "Opening Bluetooth Manager..."
+        open_manager
+    fi
+}
+
+scan_and_pair() {
+    local mac name rssi i pick hex
+    local -a macs=() names=() pair_lines=() pair_acts=()
+    declare -A count=()
+
+    notify "Scanning for devices..." "This takes about ${SCAN_SECONDS} seconds"
+    scan_tmp=$(mktemp)
+    timeout 12 bluetoothctl --timeout "$SCAN_SECONDS" scan on 2>/dev/null |
+        strip_ansi > "$scan_tmp" || true
+
+    while IFS=$'\t' read -r mac name rssi; do
+        [ -n "$mac" ] || continue
+        # Connected/paired devices are already in the main menu.
+        [ "${connected[$mac]:-0}" = 1 ] && continue
+        [ "${paired[$mac]:-0}" = 1 ] && continue
+        macs+=("$mac")
+        names+=("$name")
+        scan_name[$mac]=$name
+    done < <(parse_scan < "$scan_tmp" | sort -t$'\t' -k3,3nr -k2,2f)
+
+    rm -f "$scan_tmp"
+    scan_tmp=""
+
+    if [ "${#macs[@]}" -eq 0 ]; then
+        notify "No new devices found" "Try putting the device in pairing mode"
+        return 0
+    fi
+
+    for name in "${names[@]}"; do
+        count["$name"]=$(( ${count["$name"]:-0} + 1 ))
+    done
+
+    for i in "${!macs[@]}"; do
+        mac=${macs[$i]}
+        name=${names[$i]}
+        if [ "${count["$name"]:-1}" -gt 1 ]; then
+            hex=${mac//:/}
+            name="$name · ${hex: -4}"
+        fi
+        pair_lines+=("   $(esc "$name")")
+        pair_acts+=("pair|$mac")
+    done
+
+    pick=$(printf '%s\n' "${pair_lines[@]}" |
+        wofi --dmenu --show dmenu --prompt "Pair device" --width 520 --height 520) || return 0
+    [ -z "${pick:-}" ] && return 0
+
+    for i in "${!pair_lines[@]}"; do
+        if [ "${pair_lines[$i]}" = "$pick" ]; then
+            IFS='|' read -r _ mac <<<"${pair_acts[$i]}"
+            pair_and_connect "$mac" "${scan_name[$mac]:-$mac}"
+            return 0
+        fi
+    done
+}
+
 case "$act" in
+    ""|noop)
+        ;;
+    start-service)
+        if systemctl start bluetooth >/dev/null 2>&1; then
+            notify "Bluetooth service started"
+        else
+            notify "Could not start the Bluetooth service" "Try: sudo systemctl start bluetooth"
+        fi
+        ;;
     power-off)
         if timeout 10 bluetoothctl power off >/dev/null 2>&1; then
             notify "Bluetooth turned off"
@@ -107,92 +362,27 @@ case "$act" in
         fi
         ;;
     scan-pair)
-        notify "Scanning for devices..." "This takes about 8 seconds"
-        tmp=$(mktemp)
-        trap 'rm -f "$tmp"' RETURN
-        timeout 12 bluetoothctl --timeout 8 scan on 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' > "$tmp" || true
-
-        declare -A seen=() pair_action=()
-        pair_lines=()
-        pair_add() {
-            pair_lines+=("$1")
-            pair_action["$1"]="$2"
-        }
-
-        while IFS= read -r line; do
-            [[ "$line" =~ Device[[:space:]](([0-9A-F]{2}:){5}[0-9A-F]{2})[[:space:]](.+) ]] || continue
-            mac="${BASH_REMATCH[1]}"
-            name="${BASH_REMATCH[3]}"
-            [[ "$name" == RSSI:* || "$name" == TxPower:* || "$name" == ManufacturerData* || "$name" == UUIDs:* || "$name" == ServiceData* ]] && continue
-            [ -n "${seen[$mac]:-}" ] && continue
-            seen["$mac"]=1
-            # Skip devices already connected
-            if bluetoothctl info "$mac" 2>/dev/null | grep -q 'Connected: yes'; then
-                continue
-            fi
-            pair_add "   $(esc "$name")" "pair|$mac|$name"
-        done < "$tmp"
-
-        if [ "${#pair_lines[@]}" -eq 0 ]; then
-            notify "No new devices found" "Try putting the device in pairing mode"
-            exit 0
-        fi
-
-        pick=$(printf '%s\n' "${pair_lines[@]}" |
-            wofi --dmenu --show dmenu --prompt "Pair device" --width 520 --height 520) || exit 0
-        [ -z "${pick:-}" ] && exit 0
-
-        pact=${pair_action["$pick"]:-}
-        case "$pact" in
-            pair|*)
-                IFS='|' read -r _ mac name <<<"$pact"
-                kitty -e sh -c '
-                    mac="$1"; name="$2"
-                    echo "Pairing: $name ($mac)"
-                    echo
-                    bluetoothctl pair "$mac" || true
-                    bluetoothctl trust "$mac" || true
-                    bluetoothctl connect "$mac" || true
-                    echo
-                    printf "Press any key to close..."
-                    read -rn1
-                ' sh "$mac" "$name" >/dev/null 2>&1 &
-                ;;
-        esac
+        scan_and_pair
         ;;
-    bluetoothctl)
-        kitty -e bluetoothctl >/dev/null 2>&1 &
+    manager)
+        open_manager
         ;;
-    noop|"")
+    pair\|*)
+        IFS='|' read -r _ mac <<<"$act"
+        pair_and_connect "$mac" "${scan_name[$mac]:-${name_of[$mac]:-$mac}}"
         ;;
-    disconnect|*)
-        IFS='|' read -r _ mac name <<<"$act"
+    connect\|*)
+        IFS='|' read -r _ mac <<<"$act"
+        connect_device "$mac" "${name_of[$mac]:-$mac}"
+        ;;
+    disconnect\|*)
+        IFS='|' read -r _ mac <<<"$act"
         if timeout 15 bluetoothctl disconnect "$mac" >/dev/null 2>&1; then
-            notify "Disconnected from $name"
+            notify "Disconnected from ${name_of[$mac]:-$mac}"
         else
-            notify "Could not disconnect from $name"
-        fi
-        ;;
-    connect|*)
-        IFS='|' read -r _ mac name <<<"$act"
-        timeout 10 bluetoothctl trust "$mac" >/dev/null 2>&1 || true
-        if timeout 20 bluetoothctl connect "$mac" >/dev/null 2>&1; then
-            notify "Connected to $name"
-        else
-            notify "Could not connect to $name" "Opening bluetoothctl for details..."
-            kitty -e sh -c '
-                mac="$1"; name="$2"
-                echo "Connecting: $name ($mac)"
-                echo
-                bluetoothctl info "$mac" | grep -E "Name|Paired|Bonded|Trusted|Connected|Blocked" || true
-                echo
-                bluetoothctl pair "$mac" || true
-                bluetoothctl trust "$mac" || true
-                bluetoothctl connect "$mac" || true
-                echo
-                printf "Press any key to close..."
-                read -rn1
-            ' sh "$mac" "$name" >/dev/null 2>&1 &
+            notify "Could not disconnect from ${name_of[$mac]:-$mac}"
         fi
         ;;
 esac
+
+refresh_waybar

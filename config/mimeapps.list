@@ -31,3 +31,4 @@ video/x-msvideo=vlc.desktop
 
 [Added Associations]
 text/markdown=codium.desktop;sublime_text.desktop;
+application/pdf=ai.storyteller.pdfcraft.desktop;
