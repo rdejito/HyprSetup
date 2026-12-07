@@ -1,0 +1,15 @@
+/* Catppuccin Mocha mauve accent for GTK4 / libadwaita apps.
+ *
+ * GNOME's accent-color setting only offers a fixed palette; 'purple' is the
+ * closest but is not Mocha mauve. These overrides pin the exact Catppuccin
+ * accent (#cba6f7) for selections, buttons, switches and focus rings.
+ */
+
+@define-color accent_color #cba6f7;
+@define-color accent_bg_color #cba6f7;
+@define-color accent_fg_color #1e1e2e;
+
+selection {
+    background-color: #cba6f7;
+    color: #1e1e2e;
+}

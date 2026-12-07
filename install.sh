@@ -113,6 +113,9 @@ if command -v gsettings >/dev/null 2>&1; then
     gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' 2>/dev/null || true
     gsettings set org.gnome.desktop.interface gtk-theme \
         'catppuccin-mocha-mauve-standard+default' 2>/dev/null || true
+    # libadwaita accents are a fixed set; 'purple' is the closest to Mocha
+    # mauve (#cba6f7). Without this, GTK4 selection highlights stay blue.
+    gsettings set org.gnome.desktop.interface accent-color 'purple' 2>/dev/null || true
 
     # blueman-applet runs only as the BlueZ pairing agent; the Waybar
     # custom/bluetooth module is the UI, so hide Blueman's tray icons.
