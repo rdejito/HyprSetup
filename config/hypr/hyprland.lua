@@ -115,6 +115,8 @@ local menu        = "wofi --show drun"
 -- end)
 
 hl.on("hyprland.start", function()
+    -- Keep system fonts in sync with ~/.config/fonts/fonts.env (run before bars/clients)
+    hl.exec_cmd(os.getenv("HOME") .. "/.config/fonts/apply-fonts.sh")
     hl.exec_cmd("waybar")
     -- nm-applet is not autostarted: its tray menu hides toggle state, so
     -- network management is handled by custom/network (network-status/menu).
