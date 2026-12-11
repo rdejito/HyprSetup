@@ -139,6 +139,8 @@ done
 if [ "$DO_SHELL" = 1 ]; then
     link "$REPO_DIR/shell/zshrc"  "$HOME/.zshrc"
     link "$REPO_DIR/shell/bashrc" "$HOME/.bashrc"
+    link "$REPO_DIR/shell/themes/mauveine.zsh-theme" \
+        "$HOME/.oh-my-zsh/custom/themes/mauveine.zsh-theme"
     if [ ! -d "$HOME/.oh-my-zsh" ]; then
         log "Installing oh-my-zsh"
         if [ "$DRY_RUN" = 1 ]; then

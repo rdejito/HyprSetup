@@ -23,7 +23,7 @@ already in the way is moved to a timestamped backup first.
 | `share/icons/mavuika-cursor/` | Cursor theme |
 | `pictures/Wallpapers/` | Wallpapers used by `hyprpaper` and `hyprlock` |
 | `sddm/` | Custom Catppuccin SDDM login theme + installer |
-| `shell/` | `.zshrc` / `.bashrc` (linked only with `--shell`) |
+| `shell/` | `.zshrc` / `.bashrc` and the `mauveine` zsh theme (linked only with `--shell`) |
 | `packages/` | Package lists for a fresh install |
 | `docs/hyprland-keybindings.md` | Full keybinding cheat sheet |
 
@@ -76,6 +76,7 @@ repo/share/icons/mavuika-cursor -> ~/.local/share/icons/mavuika-cursor
 repo/pictures/Wallpapers/<x>  ->  ~/Pictures/Wallpapers/<x>
 repo/shell/zshrc              ->  ~/.zshrc      (with --shell)
 repo/shell/bashrc             ->  ~/.bashrc     (with --shell)
+repo/shell/themes/mauveine.zsh-theme -> ~/.oh-my-zsh/custom/themes/mauveine.zsh-theme (with --shell)
 ```
 
 Existing files are moved to `~/.hyprland-setup-backup-<timestamp>/` before being
