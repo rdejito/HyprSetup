@@ -23,7 +23,7 @@ already in the way is moved to a timestamped backup first.
 | `share/icons/mavuika-cursor/` | Cursor theme |
 | `pictures/Wallpapers/` | Wallpapers used by `hyprpaper` and `hyprlock` |
 | `sddm/` | Custom Catppuccin SDDM login theme + installer |
-| `shell/` | `.zshrc` / `.bashrc` and the `mauveine` zsh theme (linked only with `--shell`) |
+| `shell/` | `.zshrc` / `.bashrc`, the `mauveine` zsh theme and its standalone `install-theme.sh` (rc files + theme linked only with `--shell`) |
 | `packages/` | Package lists for a fresh install |
 | `docs/hyprland-keybindings.md` | Full keybinding cheat sheet |
 
@@ -123,6 +123,25 @@ sudo bash ~/HyprSetup/sddm/install.sh
 It installs the theme to `/usr/share/sddm/themes/catppuccin-mocha-custom` and
 config to `/etc/sddm.conf.d/50-custom.conf`, without restarting SDDM. Rollback
 instructions are printed at the end.
+
+## zsh theme only (mauveine)
+
+`shell/install-theme.sh` installs just the `mauveine` oh-my-zsh theme —
+no rc files, no Hyprland configs:
+
+```sh
+./shell/install-theme.sh                 # symlink into ~/.oh-my-zsh/custom/themes/
+./shell/install-theme.sh --dry-run       # show what would happen
+./shell/install-theme.sh --copy          # copy instead of symlinking
+./shell/install-theme.sh --install-oh-my-zsh   # clone oh-my-zsh first if missing
+./shell/install-theme.sh --uninstall     # remove the installed link/copy
+```
+
+It works from a copy of `shell/` alone, backs up any existing destination
+file to `~/.mauveine-backup-<timestamp>/`, and never edits `~/.zshrc` —
+make sure it sets `ZSH_THEME="mauveine"`. `./install.sh --shell` installs
+the rc files as before and delegates the theme (and oh-my-zsh clone) to
+this script.
 
 ## Cursor theme
 

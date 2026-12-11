@@ -139,16 +139,12 @@ done
 if [ "$DO_SHELL" = 1 ]; then
     link "$REPO_DIR/shell/zshrc"  "$HOME/.zshrc"
     link "$REPO_DIR/shell/bashrc" "$HOME/.bashrc"
-    link "$REPO_DIR/shell/themes/mauveine.zsh-theme" \
-        "$HOME/.oh-my-zsh/custom/themes/mauveine.zsh-theme"
-    if [ ! -d "$HOME/.oh-my-zsh" ]; then
-        log "Installing oh-my-zsh"
-        if [ "$DRY_RUN" = 1 ]; then
-            echo "   git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git ~/.oh-my-zsh"
-        else
-            git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git "$HOME/.oh-my-zsh"
-        fi
-    fi
+    # The mauveine theme (and oh-my-zsh clone) lives in the standalone
+    # theme installer; --install-oh-my-zsh preserves --shell's old
+    # auto-clone behaviour.
+    theme_args=(--install-oh-my-zsh)
+    [ "$DRY_RUN" = 1 ] && theme_args+=(--dry-run)
+    bash "$REPO_DIR/shell/install-theme.sh" "${theme_args[@]}"
 fi
 
 # --- packages (opt-in) ------------------------------------------------------
