@@ -263,9 +263,9 @@ hl.animation({ leaf = "layersIn",      enabled = true,  speed = 4,    bezier = "
 hl.animation({ leaf = "layersOut",     enabled = true,  speed = 1.5,  bezier = "linear",       style = "fade" })
 hl.animation({ leaf = "fadeLayersIn",  enabled = true,  speed = 1.79, bezier = "almostLinear" })
 hl.animation({ leaf = "fadeLayersOut", enabled = true,  speed = 1.39, bezier = "almostLinear" })
-hl.animation({ leaf = "workspaces",    enabled = true,  speed = 1.94, bezier = "almostLinear", style = "fade" })
-hl.animation({ leaf = "workspacesIn",  enabled = true,  speed = 1.21, bezier = "almostLinear", style = "fade" })
-hl.animation({ leaf = "workspacesOut", enabled = true,  speed = 1.94, bezier = "almostLinear", style = "fade" })
+hl.animation({ leaf = "workspaces",    enabled = true,  speed = 3,    bezier = "easeInOutCubic", style = "slide" })
+hl.animation({ leaf = "workspacesIn",  enabled = true,  speed = 3,    bezier = "easeInOutCubic", style = "slide" })
+hl.animation({ leaf = "workspacesOut", enabled = true,  speed = 3,    bezier = "easeInOutCubic", style = "slide" })
 hl.animation({ leaf = "zoomFactor",    enabled = true,  speed = 7,    bezier = "quick" })
 
 -- Ref https://wiki.hypr.land/configuring/core/rules/workspace-rules/
@@ -438,6 +438,9 @@ hl.bind(mainMod .. " + SHIFT + C", hl.dsp.reload_config())
 -- Exit prompt (i3: $mod+Shift+e), reusing the existing power menu
 hl.bind(mainMod .. " + SHIFT + E", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/power-menu"))
 
+-- Cycle power profile (power-saver -> balanced -> performance)
+hl.bind(mainMod .. " + SHIFT + P", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/power-profile-toggle"))
+
 -- Lock screen. mainMod+L is focus up and mainMod+Shift+L is move up in i3,
 -- so use mainMod+Escape (which i3 leaves free) instead.
 hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("pidof hyprlock >/dev/null 2>&1 || hyprlock"))
@@ -454,6 +457,9 @@ hl.bind(mainMod .. " + SHIFT + V", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local
 -- Wallpaper picker (wofi images -> hyprpaper). i3's SUPER+W tabbed layout has
 -- no dwindle equivalent; SUPER+W is used for the wallpaper picker instead.
 hl.bind(mainMod .. " + W", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/wallpaper-picker"))
+
+-- Music player popup, positioned below the Waybar music module.
+hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/music-panel toggle-right"))
 
 -- Resize mode (i3: $mod+r). Enter with mainMod+r, leave with Return/Escape
 -- or mainMod+r.

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>HyprSetup</vendor>
+
+  <!--
+    Allows the active local user to run the fixed, root-owned helper
+    /usr/local/libexec/power-profile-ac (which allowlist-validates its
+    arguments) via pkexec without a password prompt. Used by the Waybar
+    power-profile toggle for manual profile changes.
+  -->
+  <action id="org.hyprsetup.power-profile.apply">
+    <description>Apply power profile and turbo setting</description>
+    <message>Authentication is required to change the power profile</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/power-profile-ac</annotate>
+  </action>
+</policyconfig>

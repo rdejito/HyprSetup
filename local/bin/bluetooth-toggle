@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && notify-send -a "Bluetooth" "$@" || true
+}
+
+# A soft rfkill block makes `bluetoothctl power on` fail with Error.Blocked
+# (e.g. after a laptop Fn key toggled it, or from a stale persisted state).
+if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes'; then
+    rfkill unblock bluetooth >/dev/null 2>&1 || true
+fi
+
 # "|| true" guards against SIGPIPE: awk exits after the Powered line, which can
 # make bluetoothctl fail under `pipefail` and abort the script before toggling.
 powered=$(timeout 5 bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/{print $2; exit}' || true)
 if [ "${powered:-no}" = "yes" ]; then
-    bluetoothctl power off >/dev/null
+    timeout 10 bluetoothctl power off >/dev/null || notify "Could not turn Bluetooth off"
 else
-    bluetoothctl power on >/dev/null
+    if rfkill list bluetooth 2>/dev/null | grep -q 'Hard blocked: yes'; then
+        notify "Bluetooth is blocked" "Turn it on with the hardware/Fn key"
+    elif ! timeout 10 bluetoothctl power on >/dev/null; then
+        notify "Could not turn Bluetooth on" "Check that the Bluetooth service is running"
+    fi
 fi
 # Refresh the Waybar indicator immediately (custom/bluetooth uses "signal": 8).
 pkill -RTMIN+8 waybar >/dev/null 2>&1 || true

@@ -33,6 +33,9 @@ pavucontrol
 
 # --- Bar, launcher, notifications, terminal ---
 waybar
+gtk-layer-shell # layer-shell popup used by local/bin/music-panel
+python-gobject # PyGObject for local/bin/music-panel
+python-cairo   # rounded cover art in local/bin/music-panel
 wofi
 dunst
 libnotify # notify-send, used by the screenshot and Wi-Fi helper scripts

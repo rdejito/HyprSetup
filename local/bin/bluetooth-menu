@@ -7,9 +7,11 @@
 #                                stdin into "mac<TAB>name<TAB>rssi" rows
 set -u
 
-TIMEOUT=5
-SCAN_SECONDS=8
-WAYBAR_SIGNAL=8
+TIMEOUT=${TIMEOUT:-5}
+SCAN_SECONDS=${SCAN_SECONDS:-8}
+WAYBAR_SIGNAL=${WAYBAR_SIGNAL:-8}
+CONNECT_TIMEOUT=${CONNECT_TIMEOUT:-35}
+PAIR_TIMEOUT=${PAIR_TIMEOUT:-60}
 
 notify() {
     command -v notify-send >/dev/null 2>&1 && notify-send -a "Bluetooth" "$@" || true
@@ -21,6 +23,43 @@ strip_ansi() { sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g'; }
 # next poll interval (the module sets "signal": 8).
 refresh_waybar() {
     pkill -RTMIN+"$WAYBAR_SIGNAL" waybar >/dev/null 2>&1 || true
+}
+
+# A soft rfkill block makes `bluetoothctl power on` fail with Error.Blocked.
+# This can happen after a laptop Fn key or a stale persisted rfkill state, and
+# used to leave the menu stuck on "Turn Bluetooth on".
+rfkill_soft_blocked() {
+    command -v rfkill >/dev/null 2>&1 || return 1
+    rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes'
+}
+
+rfkill_hard_blocked() {
+    command -v rfkill >/dev/null 2>&1 || return 1
+    rfkill list bluetooth 2>/dev/null | grep -q 'Hard blocked: yes'
+}
+
+unblock_bluetooth() {
+    rfkill_soft_blocked || return 0
+    rfkill unblock bluetooth >/dev/null 2>&1 || true
+}
+
+# Turn bluetoothctl's D-Bus error into something worth reading in a
+# notification instead of dumping a log that disappears with the temp file.
+bt_error_hint() {
+    local log=$1 text
+    text=$(strip_ansi < "$log" 2>/dev/null |
+        grep -iE 'failed|error|not available|blocked|timed out|timeout|refused|busy' |
+        tail -n 1)
+    case $text in
+        *[Bb]locked*)                      printf 'Bluetooth is blocked by rfkill' ;;
+        *page-timeout*|*PageTimeout*)      printf 'Device did not respond; turn it on, keep it nearby, and disconnect it from other hosts' ;;
+        *InProgress*|*In\ Progress*)       printf 'A connection attempt is already running; try again in a moment' ;;
+        *Authentication*)                  printf 'Pairing was not confirmed on the device' ;;
+        *AlreadyExists*)                   printf 'Device is already paired' ;;
+        *profile-unavailable*)             printf 'Device has no usable Bluetooth profile' ;;
+        '')                                printf 'bluetoothctl failed' ;;
+        *)                                 printf '%s' "$text" ;;
+    esac
 }
 
 # wofi runs with allow_markup=true, so escape pango markup characters.
@@ -234,10 +273,12 @@ ensure_agent() {
     sleep 1
 }
 
-# Give BlueZ a few seconds to finish the connection handshake.
+# Give BlueZ a few seconds to finish the connection handshake. Killing a hung
+# `bluetoothctl connect` does not cancel BlueZ's D-Bus request, so the device
+# can still finish connecting after the client process is gone.
 wait_connected() {
     local mac=$1 i
-    for i in 1 2 3 4 5; do
+    for i in 1 2 3 4 5 6 7 8; do
         timeout "$TIMEOUT" bluetoothctl info "$mac" 2>/dev/null |
             grep -q 'Connected: yes' && return 0
         sleep 1
@@ -245,40 +286,71 @@ wait_connected() {
     return 1
 }
 
+# Run one bluetoothctl command, capture its output for the error hint, and
+# never let it hang the menu forever. Returns bluetoothctl's exit status
+# (124 when the timeout fired).
+bt_do() {
+    local log=$1 tmo=$2
+    shift 2
+    timeout "$tmo" bluetoothctl --agent NoInputNoOutput "$@" >"$log" 2>&1
+}
+
 pair_and_connect() {
-    local mac=$1 name=$2
+    local mac=$1 name=$2 log rc
     ensure_agent
+    unblock_bluetooth
     notify "Pairing with $name" "Confirm the prompt on the device if one appears"
-    printf 'pair %s\nquit\n' "$mac" |
-        timeout 60 bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1 || true
+
+    log=$(mktemp)
+    bt_do "$log" "$PAIR_TIMEOUT" pair "$mac"
+    rc=$?
 
     if ! timeout "$TIMEOUT" bluetoothctl info "$mac" 2>/dev/null | grep -q 'Paired: yes'; then
-        notify "Could not pair with $name" "Opening Bluetooth Manager..."
+        if [ "$rc" -eq 124 ]; then
+            notify "Could not pair with $name" \
+                "Timed out. Put the device in pairing mode and keep it nearby."
+        else
+            notify "Could not pair with $name" "$(bt_error_hint "$log")"
+        fi
+        rm -f "$log"
+        # Pairing an unknown device sometimes needs the passkey dialog that only
+        # a GUI agent can show, so this is the one case where opening it helps.
         open_manager
         return 1
     fi
 
     # Trust only after the pair succeeded; doing it first is what left devices
     # in a "Trusted: yes / Paired: no" half-pair state.
-    printf 'trust %s\nconnect %s\nquit\n' "$mac" "$mac" |
-        timeout 25 bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1 || true
+    bt_do "$log" "$CONNECT_TIMEOUT" trust "$mac" || true
+    bt_do "$log" "$CONNECT_TIMEOUT" connect "$mac"
+    rc=$?
     if wait_connected "$mac"; then
         notify "Connected to $name"
+    elif [ "$rc" -eq 124 ]; then
+        notify "Paired with $name" \
+            "Connection timed out. Turn the device on and disconnect it from other hosts."
     else
-        notify "Paired with $name" "The device did not connect automatically"
+        notify "Paired with $name" "$(bt_error_hint "$log")"
     fi
+    rm -f "$log"
 }
 
 connect_device() {
-    local mac=$1 name=$2
-    printf 'connect %s\nquit\n' "$mac" |
-        timeout 25 bluetoothctl --agent NoInputNoOutput >/dev/null 2>&1 || true
+    local mac=$1 name=$2 log rc
+    unblock_bluetooth
+
+    log=$(mktemp)
+    bt_do "$log" "$CONNECT_TIMEOUT" connect "$mac"
+    rc=$?
     if wait_connected "$mac"; then
         notify "Connected to $name"
+    elif [ "$rc" -eq 124 ]; then
+        notify "Could not connect to $name" \
+            "Timed out. Turn the device on, keep it nearby, and disconnect it from other hosts."
     else
-        notify "Could not connect to $name" "Opening Bluetooth Manager..."
-        open_manager
+        notify "Could not connect to $name" "$(bt_error_hint "$log")"
     fi
+    rm -f "$log"
 }
 
 scan_and_pair() {
@@ -355,10 +427,17 @@ case "$act" in
         fi
         ;;
     power-on)
-        if timeout 10 bluetoothctl power on >/dev/null 2>&1; then
-            notify "Bluetooth turned on"
+        if rfkill_hard_blocked; then
+            notify "Bluetooth is blocked" "Turn it on with the hardware/Fn key"
         else
-            notify "Could not turn Bluetooth on"
+            unblock_bluetooth
+            if timeout 10 bluetoothctl power on >/dev/null 2>&1; then
+                notify "Bluetooth turned on"
+            elif rfkill_soft_blocked; then
+                notify "Could not turn Bluetooth on" "It is still blocked by rfkill"
+            else
+                notify "Could not turn Bluetooth on" "Check that the Bluetooth service is running"
+            fi
         fi
         ;;
     scan-pair)

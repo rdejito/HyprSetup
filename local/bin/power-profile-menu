@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Power profile menu for Hyprland (wofi), opened from the Waybar
+# custom/power-profile module (right-click).
+set -euo pipefail
+
+current=$(powerprofilesctl get 2>/dev/null || echo balanced)
+auto_state=off
+systemctl is-active --quiet power-profile-ac.service 2>/dev/null && auto_state=on
+
+choice="$(printf '%s\n' Performance Balanced Power-saver "Toggle auto (currently $auto_state)" \
+    | wofi --dmenu --prompt "Power profile: $current" --width 320 --height 260 --cache-file /dev/null)" || exit 0
+
+case "$choice" in
+    Performance)  "$HOME/.local/bin/power-profile-toggle" performance ;;
+    Balanced)     "$HOME/.local/bin/power-profile-toggle" balanced ;;
+    Power-saver)  "$HOME/.local/bin/power-profile-toggle" power-saver ;;
+    "Toggle auto ("*)
+        if [ "$auto_state" = "on" ]; then
+            pkexec /usr/local/libexec/power-profile-ac auto-off 2>/dev/null || true
+            notify-send "Power profile auto: off" 2>/dev/null || true
+        else
+            pkexec /usr/local/libexec/power-profile-ac auto-on 2>/dev/null || true
+            notify-send "Power profile auto: on" 2>/dev/null || true
+        fi
+        pkill -RTMIN+9 waybar 2>/dev/null || true
+        ;;
+esac

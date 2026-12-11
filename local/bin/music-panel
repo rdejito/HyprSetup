@@ -1,0 +1,1519 @@
+#!/usr/bin/env python3
+"""
+Waybar music popup.
+
+A small GTK3 layer-shell window that is toggled by the Waybar custom/music
+module. It reads any MPRIS player through playerctl, shows cover art, playback
+controls, repeat/shuffle state and (optionally synced) lyrics from LRCLIB.
+
+Usage:
+    music-panel toggle              show or hide the popup
+    music-panel show | hide
+    music-panel previous | next
+    music-panel play-pause
+    music-panel loop | shuffle
+"""
+
+from __future__ import annotations
+
+import bisect
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("GtkLayerShell", "0.1")
+
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango
+
+APP_ID = "io.github.rainiel.MusicPanel"
+WINDOW_WIDTH = 400
+ART_SIZE = 120
+ART_PIXELS = ART_SIZE  # cover art pixbuf size
+CONTENT_WIDTH = 346  # 400 - card margins/border/padding
+TOP_MARGIN = 52            # 8px bar margin + 38px bar height + 6px gap
+SIDE_MARGIN = 12
+POLL_MS = 1000
+FIELD_SEP = "\x1f"
+USER_AGENT = "waybar-music-panel/1.0 (+https://github.com/rainiel/HyprSetup)"
+VALID_STATUSES = ("Playing", "Paused")
+
+# Fallback styling used only when config/waybar/music-panel.css is unavailable.
+DEFAULT_CSS = """
+window, window#music-panel { background-color: transparent; }
+* { font-family: "FiraCode Nerd Font", "Symbols Nerd Font", sans-serif; }
+.card {
+    background-color: rgba(30, 30, 46, 0.97);
+    border: 1px solid rgba(69, 71, 90, 0.95);
+    border-radius: 16px;
+    padding: 16px;
+    color: #cdd6f4;
+}
+"""
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+def cache_root() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME")
+    if base:
+        return Path(base) / "waybar-music"
+    return Path.home() / ".cache" / "waybar-music"
+
+
+CACHE_DIR = cache_root()
+ART_CACHE = CACHE_DIR / "art"
+LYRICS_CACHE = CACHE_DIR / "lyrics"
+
+
+def ensure_cache_dirs() -> None:
+    for directory in (ART_CACHE, LYRICS_CACHE):
+        directory.mkdir(parents=True, exist_ok=True)
+
+
+def run_command(args: list[str], timeout: float = 2.0) -> str | None:
+    try:
+        result = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def playerctl(player: str | None, *args: str, timeout: float = 2.0) -> str | None:
+    command = ["playerctl"]
+    if player:
+        command += ["-p", player]
+    command += list(args)
+    return run_command(command, timeout=timeout)
+
+
+def list_players() -> list[str]:
+    output = playerctl(None, "-l", timeout=1.5)
+    if not output:
+        return []
+    return [line.strip() for line in output.splitlines() if line.strip()]
+
+
+def player_status(player: str) -> str | None:
+    output = playerctl(player, "status", timeout=1.5)
+    if output is None:
+        return None
+    status = output.strip()
+    return status or None
+
+
+def pick_player(preferred: str | None = None) -> str | None:
+    """Pick a sensible MPRIS player, avoiding stale/stopped instances."""
+    players = list_players()
+    if not players:
+        return None
+
+    statuses = {name: player_status(name) for name in players}
+
+    if preferred in statuses and statuses[preferred] == "Playing":
+        return preferred
+
+    for name in players:
+        if statuses.get(name) == "Playing":
+            return name
+
+    if preferred in statuses and statuses.get(preferred) in VALID_STATUSES:
+        return preferred
+
+    for name in players:
+        if statuses.get(name) in VALID_STATUSES:
+            return name
+
+    return None
+
+
+def read_metadata(player: str | None) -> dict[str, str] | None:
+    if not player:
+        return None
+
+    fields = [
+        "{{status}}",
+        "{{title}}",
+        "{{artist}}",
+        "{{album}}",
+        "{{mpris:artUrl}}",
+        "{{mpris:length}}",
+        "{{position}}",
+        "{{xesam:url}}",
+    ]
+    output = playerctl(player, "metadata", "--format", FIELD_SEP.join(fields))
+    if output is None:
+        return None
+
+    parts = output.rstrip("\n").split(FIELD_SEP)
+    parts += [""] * (len(fields) - len(parts))
+    status, title, artist, album, art_url, length, position, url = parts[:8]
+
+    return {
+        "status": status.strip(),
+        "title": title.strip(),
+        "artist": artist.strip(),
+        "album": album.strip(),
+        "art_url": art_url.strip(),
+        "length": length.strip(),
+        "position": position.strip(),
+        "url": url.strip(),
+    }
+
+
+def read_loop(player: str | None) -> str:
+    value = playerctl(player, "loop")
+    value = value.strip() if value else ""
+    return value if value in ("None", "Track", "Playlist") else "None"
+
+
+def read_shuffle(player: str | None) -> str:
+    value = playerctl(player, "shuffle")
+    value = value.strip() if value else ""
+    return value if value in ("On", "Off") else "Off"
+
+
+def fmt_time(seconds: float) -> str:
+    total = max(0, int(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def display_title(meta: dict[str, str]) -> str:
+    title = (meta.get("title") or "").strip()
+    if title:
+        return title
+
+    url = meta.get("url") or ""
+    if url:
+        path = urllib.parse.unquote(urllib.parse.urlparse(url).path)
+        name = Path(path).name
+        if name:
+            return name
+
+    return "Unknown track"
+
+
+def pretty_player(name: str | None) -> str:
+    if not name:
+        return "No player"
+    return name.split(".", 1)[0]
+
+
+def track_key(meta: dict[str, str]) -> tuple[str, ...]:
+    return (
+        display_title(meta),
+        meta.get("artist", ""),
+        meta.get("album", ""),
+        meta.get("art_url", ""),
+        meta.get("length", ""),
+        meta.get("url", ""),
+    )
+
+
+def http_get(url: str, limit: int = 2_000_000) -> tuple[bytes, str]:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json,image/*,*/*;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        data = response.read(limit + 1)
+        content_type = response.headers.get_content_type()
+    if len(data) > limit:
+        raise ValueError("response too large")
+    return data, content_type
+
+
+def http_json(url: str) -> object:
+    data, _ = http_get(url)
+    return json.loads(data.decode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Lyrics (LRCLIB)
+# ---------------------------------------------------------------------------
+
+def lyrics_cache_path(meta: dict[str, str]) -> Path:
+    raw = FIELD_SEP.join(
+        [
+            display_title(meta),
+            meta.get("artist", ""),
+            meta.get("album", ""),
+            meta.get("length", ""),
+        ]
+    )
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()
+    return LYRICS_CACHE / f"{digest}.json"
+
+
+def normalize_lyrics(payload: dict) -> dict:
+    return {
+        "synced": payload.get("syncedLyrics") or "",
+        "plain": payload.get("plainLyrics") or "",
+        "instrumental": bool(payload.get("instrumental")),
+        "missing": False,
+    }
+
+
+def fetch_lyrics(meta: dict[str, str]) -> dict:
+    title = display_title(meta)
+    artist = meta.get("artist", "")
+    album = meta.get("album", "")
+
+    if not title or title == "Unknown track" or not artist:
+        return {"synced": "", "plain": "", "instrumental": False, "missing": True}
+
+    duration = None
+    try:
+        raw_length = float(meta.get("length") or 0)
+        if raw_length > 0:
+            duration = raw_length / 1_000_000
+    except ValueError:
+        pass
+
+    params = {"track_name": title, "artist_name": artist}
+    if album:
+        params["album_name"] = album
+    if duration:
+        params["duration"] = str(int(round(duration)))
+
+    try:
+        payload = http_json(
+            "https://lrclib.net/api/get?" + urllib.parse.urlencode(params)
+        )
+        if isinstance(payload, dict):
+            return normalize_lyrics(payload)
+    except urllib.error.HTTPError as error:
+        if error.code not in (400, 404):
+            raise
+    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
+        raise
+
+    # The exact get often misses collaborations/remasters; search instead.
+    search_params = {"track_name": title}
+    if artist:
+        search_params["artist_name"] = artist
+    try:
+        results = http_json(
+            "https://lrclib.net/api/search?"
+            + urllib.parse.urlencode(search_params)
+        )
+    except urllib.error.HTTPError:
+        results = []
+
+    candidates: list[dict] = []
+    if isinstance(results, list):
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            if duration and item.get("duration"):
+                try:
+                    if abs(float(item["duration"]) - duration) > 15:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            candidates.append(item)
+
+    if candidates:
+        def score(item: dict) -> tuple[int, float, int]:
+            synced = 0 if item.get("syncedLyrics") else 1
+            delta = 0.0
+            if duration and item.get("duration"):
+                try:
+                    delta = abs(float(item["duration"]) - duration)
+                except (TypeError, ValueError):
+                    delta = 0.0
+            name_match = 0 if (item.get("trackName") or "").casefold() == title.casefold() else 1
+            return (synced, delta, name_match)
+
+        return normalize_lyrics(sorted(candidates, key=score)[0])
+
+    return {"synced": "", "plain": "", "instrumental": False, "missing": True}
+
+
+def parse_lrc(synced: str) -> list[tuple[float, str]]:
+    timestamp = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
+    lines: list[tuple[float, str]] = []
+
+    for raw_line in synced.splitlines():
+        text = timestamp.sub("", raw_line)
+        text = re.sub(r"<[^>]*>", "", text).strip()
+        if not text:
+            continue
+        for minute, second in timestamp.findall(raw_line):
+            try:
+                moment = int(minute) * 60 + float(second.replace(":", "."))
+            except ValueError:
+                continue
+            lines.append((moment, text))
+
+    lines.sort(key=lambda item: item[0])
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Cover art
+# ---------------------------------------------------------------------------
+
+def rounded_rect(ctx: cairo.Context, x: float, y: float, width: float, height: float, radius: float) -> None:
+    radius = min(radius, width / 2, height / 2)
+    ctx.new_sub_path()
+    ctx.arc(x + width - radius, y + radius, radius, -math.pi / 2, 0)
+    ctx.arc(x + width - radius, y + height - radius, radius, 0, math.pi / 2)
+    ctx.arc(x + radius, y + height - radius, radius, math.pi / 2, math.pi)
+    ctx.arc(x + radius, y + radius, radius, math.pi, 3 * math.pi / 2)
+    ctx.close_path()
+
+
+def rounded_pixbuf(source: GdkPixbuf.Pixbuf, size: int, radius: int) -> GdkPixbuf.Pixbuf | None:
+    width = source.get_width()
+    height = source.get_height()
+    if width <= 0 or height <= 0:
+        return None
+
+    scale = max(size / width, size / height)
+    scaled_width = max(size, int(math.ceil(width * scale)))
+    scaled_height = max(size, int(math.ceil(height * scale)))
+    scaled = source.scale_simple(
+        scaled_width, scaled_height, GdkPixbuf.InterpType.BILINEAR
+    )
+    if scaled is None:
+        return None
+
+    offset_x = (scaled_width - size) // 2
+    offset_y = (scaled_height - size) // 2
+
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgba(0, 0, 0, 0)
+    ctx.set_operator(cairo.OPERATOR_SOURCE)
+    ctx.paint()
+    ctx.set_operator(cairo.OPERATOR_OVER)
+
+    rounded_rect(ctx, 0, 0, size, size, radius)
+    ctx.clip()
+    Gdk.cairo_set_source_pixbuf(ctx, scaled, -offset_x, -offset_y)
+    ctx.paint()
+
+    return Gdk.pixbuf_get_from_surface(surface, 0, 0, size, size)
+
+
+def placeholder_pixbuf(size: int, radius: int) -> GdkPixbuf.Pixbuf | None:
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    ctx = cairo.Context(surface)
+
+    ctx.set_operator(cairo.OPERATOR_SOURCE)
+    ctx.set_source_rgba(0, 0, 0, 0)
+    ctx.paint()
+    ctx.set_operator(cairo.OPERATOR_OVER)
+
+    gradient = cairo.LinearGradient(0, 0, size, size)
+    gradient.add_color_stop_rgb(0, 0.192, 0.192, 0.290)  # #313244
+    gradient.add_color_stop_rgb(1, 0.118, 0.118, 0.180)  # #1e1e2e
+    rounded_rect(ctx, 0, 0, size, size, radius)
+    ctx.set_source(gradient)
+    ctx.fill()
+
+    ctx.set_source_rgba(0.796, 0.651, 0.969, 0.9)  # #cba6f7
+    ctx.select_font_face(
+        "FiraCode Nerd Font", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD
+    )
+    ctx.set_font_size(size * 0.36)
+    glyph = "\u266b"
+    extents = ctx.text_extents(glyph)
+    ctx.move_to(
+        (size - extents.width) / 2 - extents.x_bearing,
+        (size - extents.height) / 2 - extents.y_bearing,
+    )
+    ctx.show_text(glyph)
+
+    return Gdk.pixbuf_get_from_surface(surface, 0, 0, size, size)
+
+
+def local_art_for(meta: dict[str, str]) -> Path | None:
+    art_url = meta.get("art_url", "")
+    if art_url:
+        parsed = urllib.parse.urlparse(art_url)
+        if parsed.scheme == "file":
+            candidate = Path(urllib.parse.unquote(parsed.path))
+            if candidate.is_file():
+                return candidate
+        elif not parsed.scheme and Path(art_url).is_file():
+            return Path(art_url)
+
+    url = meta.get("url", "")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "file":
+        return None
+    media = Path(urllib.parse.unquote(parsed.path))
+    folder = media.parent
+
+    for name in ("cover.jpg", "cover.png", "folder.jpg", "folder.png",
+                 "front.jpg", "front.png", "album.jpg", "album.png", "artwork.jpg"):
+        candidate = folder / name
+        if candidate.is_file():
+            return candidate
+
+    for suffix in (".jpg", ".jpeg", ".png", ".webp"):
+        candidate = folder / (media.stem + suffix)
+        if candidate.is_file():
+            return candidate
+
+    return None
+
+
+def download_art(url: str) -> Path | None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return None
+
+    ensure_cache_dirs()
+    digest = hashlib.sha1(url.encode("utf-8")).hexdigest()
+    destination = ART_CACHE / f"{digest}.img"
+    if destination.is_file() and destination.stat().st_size > 0:
+        return destination
+
+    try:
+        data, _ = http_get(url, limit=8_000_000)
+        temporary = destination.with_suffix(".tmp")
+        temporary.write_bytes(data)
+        temporary.replace(destination)
+        return destination
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Panel application
+# ---------------------------------------------------------------------------
+
+class MusicPanel(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+        self.window: Gtk.ApplicationWindow | None = None
+        self.visible = False
+        self.timer_id: int | None = None
+        self.tick = 0
+
+        self.player: str | None = None
+        self.meta: dict[str, str] | None = None
+        self.current_track_key: tuple[str, ...] | None = None
+        self.art_key: tuple[str, ...] | None = None
+        self.lyrics_key: tuple[str, ...] | None = None
+        self.last_position = 0.0
+
+        self.loop = "None"
+        self.shuffle = "Off"
+        self.dragging = False
+        self.seek_guard = 0.0
+        self.scroll_pending = False
+        self.idle = False
+        self.right_align_next = False
+
+        self.lyric_times: list[float] = []
+        self.lyric_labels: list[Gtk.Label] = []
+        self.lyric_index = -1
+
+        self.art_image: Gtk.Image | None = None
+        self.title_label: Gtk.Label | None = None
+        self.artist_label: Gtk.Label | None = None
+        self.album_label: Gtk.Label | None = None
+        self.source_label: Gtk.Label | None = None
+        self.elapsed_label: Gtk.Label | None = None
+        self.total_label: Gtk.Label | None = None
+        self.scale: Gtk.Scale | None = None
+        self.play_button: Gtk.Button | None = None
+        self.repeat_button: Gtk.Button | None = None
+        self.shuffle_button: Gtk.Button | None = None
+        self.prev_button: Gtk.Button | None = None
+        self.next_button: Gtk.Button | None = None
+        self.lyrics_box: Gtk.Box | None = None
+        self.lyrics_scroll: Gtk.ScrolledWindow | None = None
+        self.spinner: Gtk.Spinner | None = None
+
+    # -- GApplication -------------------------------------------------------
+
+    def do_startup(self) -> None:  # noqa: N802 (GTK naming)
+        Gtk.Application.do_startup(self)
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:  # noqa: N802
+        args = command_line.get_arguments()
+        action = args[1] if len(args) > 1 else "toggle"
+        action = action.lower()
+
+        if action in ("toggle", "toggle-right", "show", "hide"):
+            self._ensure_window()
+            if action == "show":
+                self._show()
+            elif action == "hide":
+                self._hide()
+            elif action == "toggle-right":
+                if not self.visible:
+                    self.right_align_next = True
+                self._toggle()
+            else:
+                self._toggle()
+            return 0
+
+        if action in ("previous", "prev", "next", "play-pause", "play", "pause"):
+            self._ensure_player()
+            if self.player:
+                command = "previous" if action == "prev" else action
+                playerctl(self.player, command)
+                self._schedule_refresh()
+            return 0
+
+        if action == "loop":
+            self._ensure_player()
+            self._cycle_loop()
+            return 0
+
+        if action == "shuffle":
+            self._ensure_player()
+            self._toggle_shuffle()
+            return 0
+
+        # Unknown action: behave like a normal click.
+        self._ensure_window()
+        self._toggle()
+        return 0
+
+    # -- player selection ---------------------------------------------------
+
+    def _ensure_player(self) -> None:
+        if self.player:
+            status = player_status(self.player)
+            if status in VALID_STATUSES:
+                return
+        self.player = pick_player(self.player)
+
+    def _ensure_css(self) -> None:
+        screen = Gdk.Screen.get_default()
+        if screen is None:
+            return
+
+        provider = Gtk.CssProvider()
+        css_path = Path(__file__).resolve().parents[2] / "config" / "waybar" / "music-panel.css"
+        if not css_path.is_file():
+            css_path = Path.home() / ".config" / "waybar" / "music-panel.css"
+
+        try:
+            if css_path.is_file():
+                provider.load_from_path(str(css_path))
+            else:
+                provider.load_from_data(DEFAULT_CSS.encode("utf-8"))
+        except GLib.Error:
+            provider = Gtk.CssProvider()
+            provider.load_from_data(DEFAULT_CSS.encode("utf-8"))
+
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    # -- window construction ------------------------------------------------
+
+    def _ensure_window(self) -> None:
+        if self.window is not None:
+            return
+
+        self._ensure_css()
+
+        window = Gtk.ApplicationWindow(application=self, title="Music")
+        window.set_name("music-panel")
+        window.set_decorated(False)
+        window.set_resizable(False)
+        window.set_skip_taskbar_hint(True)
+        window.set_skip_pager_hint(True)
+        window.set_app_paintable(True)
+        window.set_default_size(WINDOW_WIDTH, -1)
+        window.set_size_request(WINDOW_WIDTH, -1)
+
+        geometry_hints = Gdk.Geometry()
+        geometry_hints.min_width = WINDOW_WIDTH
+        geometry_hints.max_width = WINDOW_WIDTH
+        window.set_geometry_hints(
+            None,
+            geometry_hints,
+            Gdk.WindowHints.MIN_SIZE | Gdk.WindowHints.MAX_SIZE,
+        )
+
+        screen = window.get_screen()
+        visual = screen.get_rgba_visual() if screen else None
+        if visual is not None:
+            window.set_visual(visual)
+
+        window.connect("key-press-event", self._on_key_press)
+
+        GtkLayerShell.init_for_window(window)
+        GtkLayerShell.set_namespace(window, "music-panel")
+        GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_anchor(window, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_anchor(window, GtkLayerShell.Edge.LEFT, True)
+        GtkLayerShell.set_margin(window, GtkLayerShell.Edge.TOP, TOP_MARGIN)
+        GtkLayerShell.set_margin(window, GtkLayerShell.Edge.LEFT, SIDE_MARGIN)
+        GtkLayerShell.set_exclusive_zone(window, -1)
+        GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.ON_DEMAND)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.get_style_context().add_class("card")
+        card.set_margin_top(10)
+        card.set_margin_bottom(10)
+        card.set_margin_start(10)
+        card.set_margin_end(10)
+        window.add(card)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        card.pack_start(header, False, False, 0)
+
+        self.art_image = Gtk.Image()
+        self.art_image.set_size_request(ART_SIZE, ART_SIZE)
+        self.art_image.set_pixel_size(ART_SIZE)
+        placeholder = placeholder_pixbuf(ART_PIXELS, 28)
+        if placeholder is not None:
+            self.art_image.set_from_pixbuf(placeholder)
+        header.pack_start(self.art_image, False, False, 0)
+
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        text_box.set_valign(Gtk.Align.CENTER)
+        header.pack_start(text_box, True, True, 0)
+
+        self.title_label = self._make_label("Nothing playing", "track-title")
+        self.title_label.set_line_wrap(True)
+        self.title_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.title_label.set_lines(2)
+        self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title_label.set_max_width_chars(24)
+        text_box.pack_start(self.title_label, False, False, 0)
+
+        self.artist_label = self._make_label("", "track-artist")
+        self.artist_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.artist_label.set_max_width_chars(26)
+        text_box.pack_start(self.artist_label, False, False, 0)
+
+        self.album_label = self._make_label("", "track-album")
+        self.album_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.album_label.set_max_width_chars(28)
+        text_box.pack_start(self.album_label, False, False, 0)
+
+        self.source_label = self._make_label("No active player", "track-source")
+        self.source_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.source_label.set_max_width_chars(30)
+        text_box.pack_start(self.source_label, False, False, 0)
+
+        progress_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        progress_box.set_margin_top(10)
+        card.pack_start(progress_box, False, False, 0)
+
+        self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
+        self.scale.get_style_context().add_class("music-scale")
+        self.scale.set_draw_value(False)
+        self.scale.set_sensitive(False)
+        self.scale.set_can_focus(False)
+        self.scale.set_size_request(-1, 24)
+        self.scale.connect("button-press-event", self._on_scale_press)
+        self.scale.connect("button-release-event", self._on_scale_release)
+        progress_box.pack_start(self.scale, False, False, 0)
+
+        time_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.elapsed_label = self._make_label("0:00", "time")
+        self.elapsed_label.set_xalign(0)
+        self.total_label = self._make_label("0:00", "time")
+        self.total_label.set_xalign(1)
+        time_box.pack_start(self.elapsed_label, False, False, 0)
+        time_box.pack_end(self.total_label, False, False, 0)
+        progress_box.pack_start(time_box, False, False, 0)
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        controls.set_halign(Gtk.Align.CENTER)
+        controls.set_margin_top(6)
+        controls.set_margin_bottom(2)
+        card.pack_start(controls, False, False, 0)
+
+        self.repeat_button = self._make_button(
+            "\U000f0457", "control repeat", "Repeat: off", self._on_repeat
+        )
+        self.prev_button = self._make_button(
+            "\U000f04ae", "control", "Previous track", self._on_previous
+        )
+        self.play_button = self._make_button(
+            "\U000f040a", "play", "Play", self._on_play_pause
+        )
+        self.next_button = self._make_button(
+            "\U000f04ad", "control", "Next track", self._on_next
+        )
+        self.shuffle_button = self._make_button(
+            "\U000f049e", "control shuffle", "Shuffle: off", self._on_shuffle
+        )
+
+        controls.pack_start(self.repeat_button, False, False, 0)
+        controls.pack_start(self.prev_button, False, False, 0)
+        controls.pack_start(self.play_button, False, False, 0)
+        controls.pack_start(self.next_button, False, False, 0)
+        controls.pack_start(self.shuffle_button, False, False, 0)
+
+        separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        separator.set_margin_top(10)
+        separator.set_margin_bottom(8)
+        card.pack_start(separator, False, False, 0)
+
+        lyrics_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        card.pack_start(lyrics_header, False, False, 0)
+
+        lyrics_heading = self._make_label("LYRICS", "lyrics-heading")
+        lyrics_heading.set_xalign(0)
+        lyrics_header.pack_start(lyrics_heading, False, False, 0)
+
+        self.spinner = Gtk.Spinner()
+        self.spinner.set_no_show_all(True)
+        lyrics_header.pack_end(self.spinner, False, False, 0)
+
+        self.lyrics_scroll = Gtk.ScrolledWindow()
+        self.lyrics_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.lyrics_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+        self.lyrics_scroll.set_propagate_natural_width(False)
+        self.lyrics_scroll.set_propagate_natural_height(False)
+        self.lyrics_scroll.set_min_content_width(CONTENT_WIDTH)
+        self.lyrics_scroll.set_max_content_width(CONTENT_WIDTH)
+        self.lyrics_scroll.set_min_content_height(140)
+        self.lyrics_scroll.set_max_content_height(140)
+        self.lyrics_scroll.set_size_request(CONTENT_WIDTH, 140)
+        self.lyrics_scroll.set_margin_top(4)
+        self.lyrics_scroll.get_style_context().add_class("lyrics-scroll")
+        card.pack_start(self.lyrics_scroll, False, False, 0)
+
+        self.lyrics_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.lyrics_box.set_margin_end(4)
+        self.lyrics_scroll.add(self.lyrics_box)
+
+        self.window = window
+        self._clear_lyrics("Play something to see lyrics.")
+        self._update_play_button()
+        self._update_mode_buttons()
+        self.spinner.hide()
+        window.hide()
+
+    @staticmethod
+    def _make_label(text: str, css_class: str) -> Gtk.Label:
+        label = Gtk.Label(label=text)
+        label.set_xalign(0)
+        label.set_selectable(False)
+        label.get_style_context().add_class(css_class)
+        return label
+
+    @staticmethod
+    def _make_button(icon: str, css_class: str, tooltip: str, callback) -> Gtk.Button:
+        button = Gtk.Button()
+        button.set_relief(Gtk.ReliefStyle.NONE)
+        button.set_can_focus(False)
+        button.set_tooltip_text(tooltip)
+        for class_name in css_class.split():
+            button.get_style_context().add_class(class_name)
+        label = Gtk.Label(label=icon)
+        button.add(label)
+        button.connect("clicked", callback)
+        if "play" in css_class.split():
+            button.set_size_request(44, 44)
+        else:
+            button.set_size_request(34, 34)
+        return button
+
+    # -- visibility / positioning ------------------------------------------
+
+    def _toggle(self) -> None:
+        if self.visible:
+            self._hide()
+        else:
+            self._show()
+
+    def _show(self) -> None:
+        self._ensure_window()
+        if self.window is None:
+            return
+        self._position_window()
+        self.window.show_all()
+        if self.spinner is not None:
+            self.spinner.hide()
+        self.visible = True
+        self.tick = 0
+        self.idle = False
+        if self.timer_id is not None:
+            GLib.source_remove(self.timer_id)
+        self.timer_id = GLib.timeout_add(POLL_MS, self._refresh)
+        self._refresh_now()
+        GLib.timeout_add(160, self._scroll_active_lyric)
+
+    def _hide(self) -> None:
+        if self.timer_id is not None:
+            GLib.source_remove(self.timer_id)
+            self.timer_id = None
+        self.visible = False
+        if self.window is not None:
+            self.window.hide()
+
+    def _position_window(self) -> None:
+        if self.window is None:
+            return
+
+        force_right = self.right_align_next
+        self.right_align_next = False
+
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+
+        focused = None
+        monitors_json = run_command(["hyprctl", "monitors", "-j"], timeout=1.0)
+        if monitors_json:
+            try:
+                monitors = json.loads(monitors_json)
+                focused = next(
+                    (item for item in monitors if item.get("focused")), None
+                )
+            except (json.JSONDecodeError, TypeError):
+                focused = None
+
+        cursor = None
+        cursor_output = run_command(["hyprctl", "cursorpos"], timeout=1.0)
+        if cursor_output:
+            match = re.search(r"(-?\d+)\s*,\s*(-?\d+)", cursor_output)
+            if match:
+                cursor = (int(match.group(1)), int(match.group(2)))
+
+        # A click on the module leaves the cursor in the top bar strip of that
+        # monitor, so anchor to the monitor under the pointer. SUPER+M opens on
+        # the focused monitor and right-aligns instead.
+        monitor = None
+        left = None
+        if cursor and not force_right:
+            cx, cy = cursor
+            candidate = display.get_monitor_at_point(cx, cy)
+            if candidate is not None:
+                cg = candidate.get_geometry()
+                on_monitor = (
+                    cg.x <= cx < cg.x + cg.width
+                    and cg.y <= cy < cg.y + cg.height
+                )
+                if on_monitor and (cy - cg.y) < TOP_MARGIN:
+                    monitor = candidate
+                    left = cx - cg.x - (WINDOW_WIDTH // 2)
+
+        if monitor is None:
+            if focused:
+                fx = int(focused.get("x", 0))
+                fy = int(focused.get("y", 0))
+                monitor = display.get_monitor_at_point(fx + 1, fy + 1)
+            if monitor is None:
+                monitor = display.get_primary_monitor()
+            if monitor is None:
+                monitor = display.get_monitor(0)
+
+        if monitor is None:
+            return
+
+        geometry = monitor.get_geometry()
+        width = geometry.width
+        if left is None:
+            left = width - WINDOW_WIDTH - SIDE_MARGIN
+
+        left = max(SIDE_MARGIN, min(left, width - WINDOW_WIDTH - SIDE_MARGIN))
+
+        GtkLayerShell.set_monitor(self.window, monitor)
+        GtkLayerShell.set_margin(self.window, GtkLayerShell.Edge.LEFT, left)
+
+    # -- polling ------------------------------------------------------------
+
+    def _schedule_refresh(self, delay: int = 220) -> None:
+        def refresh() -> bool:
+            self._refresh_now()
+            return False
+
+        GLib.timeout_add(delay, refresh)
+
+    def _refresh_now(self) -> None:
+        if self.visible:
+            self._refresh()
+
+    def _refresh(self) -> bool:
+        if not self.visible:
+            self.timer_id = None
+            return False
+
+        self.tick += 1
+
+        # Occasionally rescan all players so a newly started player is picked
+        # up, while normally only touching the selected one.
+        if self.tick == 1 or self.tick % 5 == 0:
+            candidate = pick_player(self.player)
+            if candidate != self.player:
+                self.player = candidate
+                self.current_track_key = None
+                self.art_key = None
+                self.lyrics_key = None
+
+        meta = read_metadata(self.player)
+        if meta is None or meta.get("status") not in VALID_STATUSES:
+            candidate = pick_player(self.player)
+            if candidate and candidate != self.player:
+                self.player = candidate
+                meta = read_metadata(self.player)
+            else:
+                meta = None
+
+        if meta is None or meta.get("status") not in VALID_STATUSES:
+            self.player = None
+            self._render_idle()
+            return True
+
+        self.meta = meta
+        self.idle = False
+        self._render_now_playing(meta)
+        return True
+
+    def _render_now_playing(self, meta: dict[str, str]) -> None:
+        status = meta.get("status", "")
+        key = track_key(meta)
+
+        if key != self.current_track_key:
+            self.current_track_key = key
+            self._set_track_labels(meta)
+            self._set_art_placeholder()
+            self._request_art(meta)
+            self._request_lyrics(meta)
+            self._refresh_modes()
+            self._reset_progress()
+
+        self._set_label(
+            self.source_label,
+            f"{pretty_player(self.player)} \u00b7 {status.lower()}",
+        )
+        self._update_play_button()
+        self._set_controls_sensitive(True)
+        self._update_progress(meta)
+        self._update_lyric_highlight()
+        self._update_mode_buttons()
+
+        if self.tick % 10 == 0:
+            self._refresh_modes()
+
+    def _render_idle(self) -> None:
+        if self.idle:
+            return
+        self.idle = True
+        self.meta = None
+        self.current_track_key = None
+        self.art_key = None
+
+        self._set_label(self.title_label, "Nothing playing")
+        self._set_label(self.artist_label, "Start a track in your music player")
+        self._set_label(self.album_label, "")
+        self._set_label(self.source_label, "No active player")
+        self._set_art_placeholder()
+        self._set_controls_sensitive(False)
+        self._update_play_button()
+        self.loop = "None"
+        self.shuffle = "Off"
+        self._update_mode_buttons()
+        self._reset_progress()
+        self.lyrics_key = ("__idle__",)
+        self._clear_lyrics("Play something to see lyrics.")
+
+    def _set_track_labels(self, meta: dict[str, str]) -> None:
+        self._set_label(self.title_label, display_title(meta))
+        self._set_label(
+            self.artist_label,
+            meta.get("artist", "") or "Unknown artist",
+        )
+        self._set_label(self.album_label, meta.get("album", ""))
+
+    def _set_label(self, label: Gtk.Label | None, text: str) -> None:
+        if label is not None and label.get_text() != text:
+            label.set_text(text)
+
+    def _set_controls_sensitive(self, sensitive: bool) -> None:
+        for button in (
+            self.play_button,
+            self.prev_button,
+            self.next_button,
+            self.repeat_button,
+            self.shuffle_button,
+        ):
+            if button is not None:
+                button.set_sensitive(sensitive)
+        if self.scale is not None and not sensitive:
+            self.scale.set_sensitive(False)
+
+    def _reset_progress(self) -> None:
+        if self.scale is not None:
+            self.scale.set_range(0, 1)
+            self.scale.set_value(0)
+        self._set_label(self.elapsed_label, "0:00")
+        self._set_label(self.total_label, "0:00")
+        self.last_position = 0.0
+
+    def _update_progress(self, meta: dict[str, str]) -> None:
+        try:
+            length = float(meta.get("length") or 0) / 1_000_000
+        except ValueError:
+            length = 0.0
+        try:
+            position = float(meta.get("position") or 0) / 1_000_000
+        except ValueError:
+            position = 0.0
+
+        self.last_position = position
+
+        if self.scale is not None:
+            if length > 0:
+                self.scale.set_sensitive(True)
+                self.scale.set_range(0, length)
+                if (
+                    not self.dragging
+                    and time.monotonic() >= self.seek_guard
+                ):
+                    self.scale.set_value(min(position, length))
+                self._set_label(self.total_label, fmt_time(length))
+            else:
+                self.scale.set_sensitive(False)
+                self.scale.set_value(0)
+                self._set_label(self.total_label, "0:00")
+
+        self._set_label(self.elapsed_label, fmt_time(position))
+
+    def _update_play_button(self) -> None:
+        if self.play_button is None:
+            return
+        child = self.play_button.get_child()
+        if child is None:
+            return
+        playing = bool(self.meta and self.meta.get("status") == "Playing")
+        icon = "\U000f03e4" if playing else "\U000f040a"
+        if isinstance(child, Gtk.Label) and child.get_text() != icon:
+            child.set_text(icon)
+        self.play_button.set_tooltip_text("Pause" if playing else "Play")
+
+    # -- controls -----------------------------------------------------------
+
+    def _on_key_press(self, _widget, event) -> bool:
+        if event.keyval == Gdk.KEY_Escape:
+            self._hide()
+            return True
+        if event.keyval == Gdk.KEY_space:
+            self._on_play_pause(None)
+            return True
+        return False
+
+    def _on_play_pause(self, _button) -> None:
+        if not self.player:
+            self.player = pick_player()
+        if not self.player:
+            return
+        playerctl(self.player, "play-pause")
+        if self.meta is not None:
+            self.meta["status"] = (
+                "Paused" if self.meta.get("status") == "Playing" else "Playing"
+            )
+        self._update_play_button()
+        self._schedule_refresh()
+
+    def _on_previous(self, _button) -> None:
+        if not self.player:
+            return
+        playerctl(self.player, "previous")
+        self._reset_progress()
+        self._schedule_refresh(280)
+
+    def _on_next(self, _button) -> None:
+        if not self.player:
+            return
+        playerctl(self.player, "next")
+        self._reset_progress()
+        self._schedule_refresh(280)
+
+    def _on_scale_press(self, _widget, _event) -> bool:
+        if self.scale is not None and self.scale.get_sensitive():
+            self.dragging = True
+        return False
+
+    def _on_scale_release(self, _widget, _event) -> bool:
+        if not self.dragging:
+            return False
+        self.dragging = False
+
+        if self.scale is not None and self.player:
+            value = self.scale.get_value()
+            playerctl(self.player, "position", f"{value:.3f}")
+            self._set_label(self.elapsed_label, fmt_time(value))
+            self.seek_guard = time.monotonic() + 0.9
+        return False
+
+    @staticmethod
+    def _next_loop(mode: str) -> str:
+        return {
+            "None": "Track",
+            "Track": "Playlist",
+            "Playlist": "None",
+        }.get(mode, "None")
+
+    def _on_repeat(self, _button) -> None:
+        if not self.player:
+            return
+        self.loop = read_loop(self.player)
+        next_mode = self._next_loop(self.loop)
+        if playerctl(self.player, "loop", next_mode) is None:
+            next_mode = read_loop(self.player)
+        self.loop = next_mode
+        self._update_mode_buttons()
+
+    def _on_shuffle(self, _button) -> None:
+        if not self.player:
+            return
+        self.shuffle = read_shuffle(self.player)
+        next_mode = "Off" if self.shuffle == "On" else "On"
+        if playerctl(self.player, "shuffle", next_mode) is None:
+            next_mode = read_shuffle(self.player)
+        self.shuffle = next_mode
+        self._update_mode_buttons()
+
+    def _cycle_loop(self) -> None:
+        if not self.player:
+            return
+        self.loop = read_loop(self.player)
+        next_mode = self._next_loop(self.loop)
+        playerctl(self.player, "loop", next_mode)
+        self.loop = next_mode
+
+    def _toggle_shuffle(self) -> None:
+        if not self.player:
+            return
+        self.shuffle = read_shuffle(self.player)
+        next_mode = "Off" if self.shuffle == "On" else "On"
+        playerctl(self.player, "shuffle", next_mode)
+        self.shuffle = next_mode
+
+    def _refresh_modes(self) -> None:
+        if self.player:
+            self.loop = read_loop(self.player)
+            self.shuffle = read_shuffle(self.player)
+        self._update_mode_buttons()
+
+    def _update_mode_buttons(self) -> None:
+        repeat_icons = {
+            "None": "\U000f0457",  # repeat off
+            "Track": "\U000f0458",  # repeat one
+            "Playlist": "\U000f0456",  # repeat all
+        }
+        labels = {
+            "None": "Repeat: off",
+            "Track": "Repeat: one",
+            "Playlist": "Repeat: all",
+        }
+
+        if self.repeat_button is not None:
+            child = self.repeat_button.get_child()
+            if isinstance(child, Gtk.Label):
+                child.set_text(repeat_icons.get(self.loop, repeat_icons["None"]))
+            self.repeat_button.set_tooltip_text(labels.get(self.loop, labels["None"]))
+            context = self.repeat_button.get_style_context()
+            if self.loop != "None":
+                context.add_class("active")
+            else:
+                context.remove_class("active")
+
+        if self.shuffle_button is not None:
+            child = self.shuffle_button.get_child()
+            if isinstance(child, Gtk.Label):
+                child.set_text(
+                    "\U000f049d" if self.shuffle == "On" else "\U000f049e"
+                )
+            self.shuffle_button.set_tooltip_text(
+                f"Shuffle: {'on' if self.shuffle == 'On' else 'off'}"
+            )
+            context = self.shuffle_button.get_style_context()
+            if self.shuffle == "On":
+                context.add_class("active")
+            else:
+                context.remove_class("active")
+
+    # -- cover art ----------------------------------------------------------
+
+    def _set_art_placeholder(self) -> None:
+        if self.art_image is None:
+            return
+        pixbuf = placeholder_pixbuf(ART_PIXELS, 28)
+        if pixbuf is not None:
+            self.art_image.set_from_pixbuf(pixbuf)
+
+    def _set_art_file(self, path: Path) -> None:
+        if self.art_image is None:
+            return
+        try:
+            source = GdkPixbuf.Pixbuf.new_from_file(str(path))
+        except GLib.Error:
+            return
+        rounded = rounded_pixbuf(source, ART_PIXELS, 28)
+        if rounded is not None:
+            self.art_image.set_from_pixbuf(rounded)
+
+    def _request_art(self, meta: dict[str, str]) -> None:
+        key = self.current_track_key
+        if key is None or key == self.art_key:
+            return
+        self.art_key = key
+
+        local = local_art_for(meta)
+        if local is not None:
+            self._set_art_file(local)
+            return
+
+        art_url = meta.get("art_url", "")
+        if not art_url:
+            return
+
+        parsed = urllib.parse.urlparse(art_url)
+        if parsed.scheme not in ("http", "https"):
+            return
+
+        digest = hashlib.sha1(art_url.encode("utf-8")).hexdigest()
+        cached = ART_CACHE / f"{digest}.img"
+        if cached.is_file() and cached.stat().st_size > 0:
+            self._set_art_file(cached)
+            return
+
+        def worker() -> None:
+            path = download_art(art_url)
+            GLib.idle_add(self._art_ready, key, path)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _art_ready(self, key: tuple[str, ...] | None, path: Path | None) -> bool:
+        if path is not None and key == self.current_track_key:
+            self._set_art_file(path)
+        return False
+
+    # -- lyrics -------------------------------------------------------------
+
+    def _start_lyrics_spinner(self) -> None:
+        if self.spinner is not None:
+            self.spinner.show()
+            self.spinner.start()
+
+    def _stop_lyrics_spinner(self) -> None:
+        if self.spinner is not None:
+            self.spinner.stop()
+            self.spinner.hide()
+
+    def _clear_lyrics(self, message: str) -> None:
+        if self.lyrics_box is None:
+            return
+        for child in self.lyrics_box.get_children():
+            self.lyrics_box.remove(child)
+
+        self.lyric_times = []
+        self.lyric_labels = []
+        self.lyric_index = -1
+
+        label = Gtk.Label(label=message)
+        label.set_xalign(0)
+        label.set_line_wrap(True)
+        label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_max_width_chars(38)
+        label.get_style_context().add_class("lyric-empty")
+        self.lyrics_box.pack_start(label, False, False, 0)
+        self.lyrics_box.show_all()
+        self._stop_lyrics_spinner()
+
+    def _request_lyrics(self, meta: dict[str, str]) -> None:
+        key = self.current_track_key
+        if key is None or key == self.lyrics_key:
+            return
+        self.lyrics_key = key
+
+        path = lyrics_cache_path(meta)
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                data = None
+            if isinstance(data, dict):
+                self._render_lyrics(key, data)
+                return
+
+        self._clear_lyrics("Looking up lyrics\u2026")
+        self._start_lyrics_spinner()
+
+        def worker() -> None:
+            try:
+                data = fetch_lyrics(meta)
+                ensure_cache_dirs()
+                path.write_text(
+                    json.dumps(data, ensure_ascii=False), encoding="utf-8"
+                )
+            except Exception:
+                data = None
+            GLib.idle_add(self._lyrics_ready, key, data)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _lyrics_ready(self, key: tuple[str, ...] | None, data: dict | None) -> bool:
+        if key != self.current_track_key:
+            return False
+        if data is None:
+            self._clear_lyrics(
+                "Lyrics unavailable. Check your connection or try again later."
+            )
+            return False
+        self._render_lyrics(key, data)
+        return False
+
+    def _render_lyrics(self, key: tuple[str, ...] | None, data: dict) -> None:
+        if key != self.current_track_key:
+            return
+
+        self._stop_lyrics_spinner()
+
+        if data.get("missing"):
+            self._clear_lyrics("No lyrics found for this track.")
+            return
+        if data.get("instrumental"):
+            self._clear_lyrics("Instrumental track.")
+            return
+
+        synced_lines = parse_lrc(data.get("synced") or "")
+        plain_lines = [
+            line.strip()
+            for line in (data.get("plain") or "").splitlines()
+            if line.strip()
+        ]
+
+        if not synced_lines and not plain_lines:
+            self._clear_lyrics("No lyrics found for this track.")
+            return
+
+        if self.lyrics_box is None:
+            return
+        for child in self.lyrics_box.get_children():
+            self.lyrics_box.remove(child)
+
+        self.lyric_times = []
+        self.lyric_labels = []
+        self.lyric_index = -1
+
+        if synced_lines:
+            entries = [(moment, text, True) for moment, text in synced_lines]
+        else:
+            entries = [(0.0, text, False) for text in plain_lines]
+
+        for index, (moment, text, timed) in enumerate(entries):
+            label = Gtk.Label(label=text)
+            label.set_xalign(0)
+            label.set_line_wrap(True)
+            label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            label.set_max_width_chars(38)
+            label.get_style_context().add_class("lyric")
+            self.lyrics_box.pack_start(label, False, False, 0)
+            self.lyric_labels.append(label)
+            if timed:
+                self.lyric_times.append(moment)
+
+        self.lyrics_box.show_all()
+
+        if synced_lines:
+            self._activate_lyric(
+                bisect.bisect_right(self.lyric_times, self.last_position + 0.2) - 1
+            )
+
+    def _update_lyric_highlight(self) -> None:
+        if not self.lyric_times or not self.lyric_labels:
+            return
+        index = bisect.bisect_right(
+            self.lyric_times, self.last_position + 0.2
+        ) - 1
+        self._activate_lyric(index)
+
+    def _activate_lyric(self, index: int) -> None:
+        if index == self.lyric_index:
+            return
+        self.lyric_index = index
+
+        for i, label in enumerate(self.lyric_labels):
+            context = label.get_style_context()
+            if i == index:
+                context.add_class("lyric-active")
+            else:
+                context.remove_class("lyric-active")
+
+        if 0 <= index < len(self.lyric_labels):
+            self._scroll_to_lyric(self.lyric_labels[index])
+
+    def _scroll_to_lyric(self, label: Gtk.Label) -> None:
+        if self.scroll_pending or self.lyrics_scroll is None:
+            return
+        self.scroll_pending = True
+
+        def scroll() -> bool:
+            self.scroll_pending = False
+            if not label.get_mapped():
+                return False
+            allocation = label.get_allocation()
+            adjustment = self.lyrics_scroll.get_vadjustment()
+            if adjustment is None:
+                return False
+            target = (
+                allocation.y
+                + allocation.height / 2
+                - adjustment.get_page_size() / 2
+            )
+            upper = adjustment.get_upper() - adjustment.get_page_size()
+            adjustment.set_value(max(0.0, min(target, upper)))
+            return False
+
+        GLib.idle_add(scroll)
+
+    def _scroll_active_lyric(self) -> bool:
+        if 0 <= self.lyric_index < len(self.lyric_labels):
+            self.scroll_pending = False
+            self._scroll_to_lyric(self.lyric_labels[self.lyric_index])
+        return False
+
+
+def main() -> int:
+    ensure_cache_dirs()
+    app = MusicPanel()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

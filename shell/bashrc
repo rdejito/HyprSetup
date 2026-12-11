@@ -14,3 +14,4 @@ export PATH=$HOME/.opencode/bin:$PATH
 
 # nvm
 . /usr/share/nvm/init-nvm.sh
+export PATH="$HOME/.local/bin:$PATH"

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Waybar power-profile indicator (JSON).
+#
+# Shows the active power-profiles-daemon profile together with the power
+# source (AC/battery), whether the AC auto-switcher service is running, and
+# the turbo (no_turbo) state.
+set -u
+
+profile=$(timeout 3 powerprofilesctl get 2>/dev/null || echo balanced)
+
+# Power source: first Mains adapter, following power-profile-ac's logic.
+source="Battery"
+for f in /sys/class/power_supply/*/online; do
+    [ -e "$f" ] || continue
+    [ "$(cat "${f%online}type" 2>/dev/null)" = "Mains" ] || continue
+    [ "$(cat "$f" 2>/dev/null)" = "1" ] && source="AC"
+    break
+done
+
+auto="off"
+systemctl is-active --quiet power-profile-ac.service 2>/dev/null && auto="on"
+
+turbo="on"
+[ "$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null)" = "1" ] && turbo="off"
+
+case "$profile" in
+    performance) icon=$'\uf0e7'; short="Perf" ;;
+    power-saver) icon=$'\uf06c'; short="Save" ;;
+    balanced)    icon=$'\uf24e'; short="Bal" ;;
+    *)           icon=$'\uf0e7'; short="$profile" ;;
+esac
+
+printf '{"text":"%s %s","tooltip":"%s\\n%s · Auto: %s\\nTurbo: %s","class":"%s"}\n' \
+    "$icon" "$short" "$profile" "$source" "$auto" "$turbo" "$profile"

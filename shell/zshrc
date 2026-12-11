@@ -16,6 +16,10 @@ ZSH_THEME="mauveine"
 # If set to an empty array, this variable will have no effect.
 # ZSH_THEME_RANDOM_CANDIDATES=( "robbyrussell" "agnoster" )
 
+if [ -z "$TMUX" ]; then
+  exec tmux new-session
+fi
+
 # Uncomment the following line to use case-sensitive completion.
 # CASE_SENSITIVE="true"
 
@@ -109,5 +113,19 @@ source $ZSH/oh-my-zsh.sh
 # opencode
 export PATH="$HOME/.opencode/bin:$PATH"
 
+# user scripts (local/bin in this repo)
+export PATH="$HOME/.local/bin:$PATH"
+
 # nvm
 . /usr/share/nvm/init-nvm.sh
+
+# `fastfetch` shows the centered, width-responsive rendering
+# (local/bin/fastfetch-rice). Piped output stays plain fastfetch.
+fastfetch() {
+  if [[ -t 1 && -x "$HOME/.local/bin/fastfetch-rice" ]]; then
+    "$HOME/.local/bin/fastfetch-rice" "$@"
+  else
+    command fastfetch "$@"
+  fi
+}
+

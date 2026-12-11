@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+#
+# Waybar custom module: now-playing text for any MPRIS player.
+#
+# Emits Waybar JSON. The module is hidden (hide-empty-text) when no player is
+# playing or paused. All playerctl calls pass an explicit player because the
+# default player can be a stale browser instance.
+
+set -u
+
+players=()
+while IFS= read -r p; do
+    [ -n "$p" ] && players+=("$p")
+done < <(playerctl -l 2>/dev/null)
+
+status_of() {
+    playerctl -p "$1" status 2>/dev/null
+}
+
+player=""
+
+# Prefer a player that is actively playing.
+for p in "${players[@]}"; do
+    if [ "$(status_of "$p")" = "Playing" ]; then
+        player=$p
+        break
+    fi
+done
+
+# Otherwise fall back to a paused player.
+if [ -z "$player" ]; then
+    for p in "${players[@]}"; do
+        if [ "$(status_of "$p")" = "Paused" ]; then
+            player=$p
+            break
+        fi
+    done
+fi
+
+if [ -z "$player" ]; then
+    printf '{"text":"","alt":"","class":"stopped","tooltip":""}\n'
+    exit 0
+fi
+
+sep=$'\x1f'
+status=""
+title=""
+artist=""
+album=""
+art_url=""
+length=""
+url=""
+
+meta=$(playerctl -p "$player" metadata --format \
+    "{{status}}${sep}{{title}}${sep}{{artist}}${sep}{{album}}${sep}{{mpris:artUrl}}${sep}{{mpris:length}}${sep}{{xesam:url}}" \
+    2>/dev/null) || meta=""
+
+IFS="$sep" read -r status title artist album art_url length url <<< "$meta"
+
+# Some players leave title empty for local files; use the file name.
+if [ -z "$title" ] && [ -n "$url" ]; then
+    title=${url%%\?*}
+    title=${title##*/}
+    title=${title//%20/ }
+fi
+
+if [ -n "$title" ] && [ -n "$artist" ]; then
+    text="$title - $artist"
+elif [ -n "$title" ]; then
+    text="$title"
+elif [ -n "$artist" ]; then
+    text="$artist"
+else
+    text=""
+fi
+
+if [ -z "$text" ]; then
+    printf '{"text":"","alt":"","class":"stopped","tooltip":""}\n'
+    exit 0
+fi
+
+class=$(printf '%s' "$status" | tr '[:upper:]' '[:lower:]')
+[ -n "$class" ] || class="stopped"
+
+if [ -n "$album" ]; then
+    tooltip="$album"
+else
+    tooltip="$text"
+fi
+
+jq -cn \
+    --arg text "$text" \
+    --arg class "$class" \
+    --arg alt "$player" \
+    --arg tooltip "$tooltip" \
+    '{text: $text, class: $class, alt: $alt, tooltip: $tooltip}'

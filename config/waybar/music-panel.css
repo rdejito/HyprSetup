@@ -1,0 +1,192 @@
+/* Music popup for the Waybar custom/music module (Catppuccin Mocha). */
+
+window,
+window#music-panel {
+    background-color: transparent;
+}
+
+* {
+    font-family: "FiraCode Nerd Font", "Symbols Nerd Font", sans-serif;
+}
+
+.card {
+    background-color: rgba(30, 30, 46, 0.97);
+    border: 1px solid rgba(69, 71, 90, 0.95);
+    border-radius: 16px;
+    padding: 16px;
+    color: #cdd6f4;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.track-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #cdd6f4;
+}
+
+.track-artist {
+    font-size: 12px;
+    font-weight: 600;
+    color: #cba6f7;
+}
+
+.track-album {
+    font-size: 11px;
+    color: #a6adc8;
+}
+
+.track-source {
+    font-size: 10px;
+    color: #6c7086;
+}
+
+.time {
+    font-size: 10px;
+    color: #a6adc8;
+}
+
+button.control,
+button.play {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+    outline: none;
+    padding: 0;
+    margin: 0;
+    color: #cdd6f4;
+}
+
+button.control {
+    min-width: 32px;
+    min-height: 32px;
+    border-radius: 999px;
+    font-size: 18px;
+}
+
+button.control:hover {
+    background-color: #313244;
+}
+
+button.control:active {
+    background-color: #45475a;
+}
+
+button.play {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 999px;
+    background-color: #cba6f7;
+    color: #1e1e2e;
+    font-size: 22px;
+}
+
+button.play:hover {
+    background-color: #d7b8ff;
+}
+
+button.play:active {
+    background-color: #b99be0;
+}
+
+button.repeat,
+button.shuffle {
+    color: #6c7086;
+}
+
+button.repeat.active,
+button.shuffle.active {
+    color: #cba6f7;
+}
+
+button:disabled {
+    color: #45475a;
+}
+
+scale.music-scale {
+    min-height: 24px;
+    padding: 0;
+}
+
+scale.music-scale trough {
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: #313244;
+    border: none;
+}
+
+scale.music-scale highlight {
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: #cba6f7;
+}
+
+scale.music-scale slider {
+    min-width: 12px;
+    min-height: 12px;
+    margin: -4px 0;
+    border-radius: 999px;
+    background-color: #f5c2e7;
+    border: none;
+    box-shadow: none;
+}
+
+scale.music-scale:disabled trough,
+scale.music-scale:disabled highlight {
+    background-color: #313244;
+}
+
+scale.music-scale:disabled slider {
+    background-color: #45475a;
+}
+
+separator {
+    background-color: #313244;
+    min-height: 1px;
+    margin: 10px 0 8px 0;
+}
+
+.lyrics-heading {
+    font-size: 9px;
+    font-weight: 700;
+    color: #6c7086;
+}
+
+.lyric {
+    font-size: 12px;
+    color: #a6adc8;
+}
+
+.lyric-active {
+    font-size: 12px;
+    font-weight: 700;
+    color: #cba6f7;
+}
+
+.lyric-empty {
+    font-size: 12px;
+    font-style: italic;
+    color: #6c7086;
+}
+
+.lyrics-scroll {
+    background-color: transparent;
+    border: none;
+}
+
+.lyrics-scroll viewport {
+    background-color: transparent;
+}
+
+scrollbar {
+    background-color: transparent;
+    border: none;
+}
+
+scrollbar slider {
+    background-color: #45475a;
+    border-radius: 999px;
+    min-width: 4px;
+    min-height: 20px;
+}

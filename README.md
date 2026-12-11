@@ -12,14 +12,14 @@ already in the way is moved to a timestamped backup first.
 | Path | What it is |
 |---|---|
 | `config/hypr/` | Hyprland (`hyprland.lua`), `hyprlock`, `hypridle`, `hyprpaper`, `hyprsunset` |
-| `config/waybar/` | Waybar bar (`config.jsonc`, `style.css`) |
+| `config/waybar/` | Waybar bar (`config.jsonc`, `style.css`) and the music popup (`music-panel.css`) |
 | `config/wofi/` | App launcher / dmenu (`config`) and wallpaper picker (`wallpaper`) |
 | `config/dunst/` | Notification daemon |
 | `config/kitty/` | Terminal |
 | `config/gtk-3.0`, `config/gtk-4.0` | GTK theme / cursor settings |
 | `config/qt6ct/` | Qt6 theming + Catppuccin colour scheme |
 | `config/mimeapps.list` | Default applications |
-| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `bluetooth-menu`, `bluetooth-status`, `bluetooth-toggle`, `clipboard-menu`, `screenshot`, `wallpaper-picker`, `hdmi-brightness`, `hdmi-soft-light`, `hdmi-soft-light-indicator`, `build-hdmi-ctm` |
+| `local/bin/` | Helper scripts: `power-menu`, `network-menu`, `network-status`, `bluetooth-menu`, `bluetooth-status`, `bluetooth-toggle`, `music-status`, `music-panel`, `clipboard-menu`, `screenshot`, `wallpaper-picker`, `hdmi-brightness`, `hdmi-soft-light`, `hdmi-soft-light-indicator`, `build-hdmi-ctm`, `fastfetch-rice` + `fastfetch-rice.py` helper (centered, width-responsive fastfetch wrapper wired to `fastfetch` in `.zshrc`) |
 | `share/icons/mavuika-cursor/` | Cursor theme |
 | `pictures/Wallpapers/` | Wallpapers used by `hyprpaper` and `hyprlock` |
 | `sddm/` | Custom Catppuccin SDDM login theme + installer |
@@ -232,9 +232,16 @@ three Waybar helpers:
 `blueman-applet` starts at login only to provide BlueZ's pairing agent, so
 passkey/PIN prompts appear in a GUI dialog instead of a terminal. Its tray icon
 is disabled in `install.sh` (`org.blueman.general plugin-list`), keeping
-`custom/bluetooth` as the single Bluetooth indicator. If the menu cannot finish
-a pairing it opens `blueman-manager`, which is also available from the menu's
-"Open Bluetooth Manager" row.
+`custom/bluetooth` as the single Bluetooth indicator. A failed connection shows
+the actual BlueZ error in a notification (for example "device did not respond"
+or "connection already in progress") instead of opening a terminal. The menu
+opens `blueman-manager` only when pairing needs a passkey dialog; it is also
+available from the menu's "Open Bluetooth Manager" row.
+
+If Bluetooth was soft-blocked by rfkill (laptop Fn key or a stale saved state),
+the icon turns yellow and the tooltip says so; right-clicking the icon unblocks
+it and turns the radio on. Hard blocks from a hardware switch need that switch
+turned back on.
 
 Keep a new device in pairing mode while scanning. Devices BlueZ already knows
 show up in the main menu; an unpaired one goes through the proper pair flow
@@ -247,6 +254,31 @@ The menu can be inspected without opening wofi:
 ~/.local/bin/bluetooth-menu --print
 ~/.local/bin/bluetooth-menu --parse-scan < scan.log   # debug a saved scan log
 ```
+
+## Music player
+
+The Waybar module to the left of the Bluetooth icon shows
+`Song title - Artist` for any MPRIS player and hides itself when nothing is
+playing or paused. Left-click opens a small GTK layer-shell popup below the
+module; scroll up/down on the module skips to the previous/next track. The
+popup shows cover art, a seek bar, play/pause, previous/next, repeat
+(none → track → playlist), shuffle, and synced lyrics from LRCLIB with the
+current line highlighted.
+
+```sh
+~/.local/bin/music-panel toggle          # open under the module/cursor
+~/.local/bin/music-panel toggle-right    # SUPER+M, right-aligned
+~/.local/bin/music-panel previous
+~/.local/bin/music-panel next
+~/.local/bin/music-panel play-pause
+~/.local/bin/music-panel loop
+~/.local/bin/music-panel shuffle
+```
+
+The status helper always passes an explicit player to `playerctl`, because the
+default player can be a stale browser MPRIS instance. Cover art and lyrics are
+cached under `~/.cache/waybar-music/`. Escape closes the popup; Space toggles
+playback while it has keyboard focus.
 
 ## Video playback
 
@@ -275,6 +307,7 @@ table. Highlights:
 | `Print` / `SUPER + Print` / `SUPER + SHIFT + Print` | Screenshot region / full / window (grim/slurp via `~/.local/bin/screenshot`; Flameshot is not bound) |
 | `SUPER + SHIFT + V` | Clipboard history |
 | `SUPER + W` | Wallpaper picker (wofi + hyprpaper) |
+| `SUPER + M` | Music popup (`music-panel toggle-right`) |
 | `SUPER + B` | Reset HDMI monitor brightness to 100% |
 | `SUPER + SHIFT + B` | Toggle HDMI-only software dimming |
 | `SUPER + ALT + brightness down/up` | Lower/raise HDMI software dimming |

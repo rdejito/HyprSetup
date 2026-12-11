@@ -1,0 +1,83 @@
+#!/usr/bin/env zsh
+# fastfetch-rice - centered, width-responsive fastfetch.
+#
+# The entry point is a shell script on purpose: fastfetch detects its
+# Shell/Terminal modules by walking its process ancestors, so Python must
+# not be among them (it would report "python3" as the terminal). Here the
+# fastfetch process's ancestors are all shells. Captured output is piped
+# through fastfetch-rice.py (same directory) for stacked-logo centering,
+# wrapping, and terminal centering.
+#
+# Layout adapts to the terminal size, keeping the logo visible as long as
+# possible:
+#   wide   (>= 126 cols):            logo + modules side by side (configured layout)
+#   medium (>= 68 cols, >= 34 rows): logo stacked on top of the modules, centered
+#   small  (otherwise):              modules only (logo hidden via -l none)
+# Each tier falls back to the next if its captured output doesn't fit.
+# Extra args are passed through to fastfetch. Wired to `fastfetch` in
+# shell/zshrc; can also be run by hand:  fastfetch-rice [-s os ...]
+
+helper="${0:A:h}/fastfetch-rice.py"
+
+cols=$(tput cols 2>/dev/null) || cols=${COLUMNS:-80}
+rows=$(tput lines 2>/dev/null) || rows=${LINES:-24}
+case $cols in ''|*[!0-9]*) cols=80 ;; esac
+case $rows in ''|*[!0-9]*) rows=24 ;; esac
+
+user_logo=0
+user_top=0
+prev=''
+for a in "$@"; do
+  [[ $a == -l || $a == --logo* ]] && user_logo=1
+  [[ $prev == --logo-position && $a == top ]] && user_top=1
+  [[ $a == --logo-position=top ]] && user_top=1
+  prev=$a
+done
+
+if (( user_logo )); then
+  modes=(side)
+elif (( cols >= 126 )); then
+  modes=(side top none)
+elif (( cols >= 68 && rows >= 34 )); then
+  modes=(top none)
+else
+  modes=(none)
+fi
+
+out=''
+chosen=''
+for mode in "${modes[@]}"; do
+  if [[ $mode == top && $rows -lt 34 ]]; then
+    continue
+  fi
+  cmd=(fastfetch --pipe false)
+  if (( ! user_logo )); then
+    [[ $mode == top ]] && cmd+=(--logo-position top)
+    [[ $mode == none ]] && cmd+=(-l none)
+  fi
+  cmd+=("$@")
+  # Capture via the user's shell fed on stdin (no -c, no .zshrc): its Shell
+  # module then reports that shell, and every ancestor stays a shell.
+  # (Quote each element individually: ${(q)cmd} on an array would also
+  # escape the spaces between elements, forming one bogus command name.)
+  line=''
+  for a in "${cmd[@]}"; do line+="${(q)a} "; done
+  out=$(${SHELL:-/bin/sh} <<< "$line" 2>/dev/null)
+  [[ -z $out ]] && continue
+  chosen=$mode
+  [[ -r $helper ]] || break
+  width=$(print -r -- "$out" | python3 "$helper" --measure 2>/dev/null)
+  case $width in ''|*[!0-9]*) width=0 ;; esac
+  (( width <= cols - 2 )) && break
+done
+
+[[ -z $out ]] && exit 0
+if [[ -r $helper ]]; then
+  render_args=(--render --mode ${chosen:-side} --cols $cols)
+  (( user_top )) && render_args+=(--user-top)
+  if ! print -r -- "$out" | python3 "$helper" "${render_args[@]}"; then
+    print -r -- "$out"
+  fi
+else
+  print -r -- "$out"
+fi

@@ -10,10 +10,18 @@
 }
 
 window#waybar {
-    background: rgba(30, 30, 46, 0.88);
+    background: transparent;
     color: #cdd6f4;
-    border: 1px solid #313244;
-    border-radius: 12px;
+    border: none;
+}
+
+.modules-left,
+.modules-center,
+.modules-right {
+    background: rgba(30, 30, 46, 0.72);
+    border: 1px solid rgba(69, 71, 90, 0.85);
+    border-radius: 999px;
+    padding: 2px 8px;
 }
 
 tooltip {
@@ -87,12 +95,30 @@ tooltip label {
 
 #custom-network,
 #custom-bluetooth,
+#custom-music,
+#cpu,
+#memory,
+#disk,
 #pulseaudio,
 #custom-hdmi-dim,
+#custom-power-profile,
 #backlight,
 #battery {
     color: #cdd6f4;
     padding: 0 10px;
+}
+
+#custom-music {
+    color: #f5c2e7;
+    padding: 0 10px;
+}
+
+#custom-music.paused {
+    color: #a6adc8;
+}
+
+#custom-music.playing {
+    color: #f5c2e7;
 }
 
 #custom-network.wifi-weak {
@@ -105,6 +131,18 @@ tooltip label {
 
 #custom-network.disconnected {
     color: #f38ba8;
+}
+
+#cpu {
+    color: #fab387;
+}
+
+#memory {
+    color: #f5c2e7;
+}
+
+#disk {
+    color: #94e2d5;
 }
 
 #custom-bluetooth.on {
@@ -120,12 +158,28 @@ tooltip label {
     color: #6c7086;
 }
 
+#custom-bluetooth.blocked {
+    color: #f9e2af;
+}
+
 #custom-hdmi-dim.dimmed {
     color: #f9e2af;
 }
 
 #custom-hdmi-dim.normal {
     color: #6c7086;
+}
+
+#custom-power-profile.performance {
+    color: #f38ba8;
+}
+
+#custom-power-profile.balanced {
+    color: #89b4fa;
+}
+
+#custom-power-profile.power-saver {
+    color: #a6e3a1;
 }
 
 #pulseaudio.muted {

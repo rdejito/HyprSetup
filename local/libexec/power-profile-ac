@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# power-profile-ac — root helper + AC/battery watcher for power profiles.
+#
+# Why this exists: power-profiles-daemon's intel_pstate driver only sets the
+# energy performance preference (EPP). It never switches profiles on AC/battery
+# events and never touches intel_pstate/no_turbo, so on its own it cannot
+# deliver "balanced on AC, power-saver on battery" — turbo stays unlocked
+# (or locked) regardless of profile.
+#
+# This script (installed to /usr/local/libexec/power-profile-ac) does both:
+#   apply-profile <performance|balanced|power-saver>
+#       powerprofilesctl set <profile> + no_turbo (1 for power-saver, else 0)
+#   watch   (systemd system service mode)
+#       Apply the auto profile for the current power source at startup, then
+#       re-apply only when the AC adapter online state *changes*. Manual
+#       toggles therefore hold until the next plug/unplug.
+#   auto-on / auto-off
+#       Enable/disable (and start/stop) power-profile-ac.service.
+#
+# Auto mapping: AC -> balanced (turbo on, balance_performance EPP),
+#               battery -> power-saver (turbo off, capped at base clock).
+#
+# Manual invocation is authorized by the polkit action
+# org.hyprsetup.power-profile.apply (allow_active), so the Waybar toggle can
+# run it without a password prompt. Arguments are allowlist-validated below.
+set -u
+
+NO_TURBO=/sys/devices/system/cpu/intel_pstate/no_turbo
+
+# Returns 0 if any Mains adapter is online (or none is found — fail towards
+# performance rather than crippling the machine), 1 if on battery.
+ac_online() {
+    local f type val seen=0
+    for f in /sys/class/power_supply/*/online; do
+        [ -e "$f" ] || continue
+        type=$(cat "${f%online}type" 2>/dev/null)
+        [ "$type" = "Mains" ] || continue
+        seen=1
+        val=$(cat "$f" 2>/dev/null)
+        [ "$val" = "1" ] && return 0
+    done
+    [ "$seen" = "1" ] && return 1
+    return 0
+}
+
+apply_profile() {
+    local profile=$1
+    case "$profile" in
+        performance|balanced|power-saver) ;;
+        *) logger -t power-profile-ac "refused bad profile: $profile"; return 1 ;;
+    esac
+
+    if ! powerprofilesctl set "$profile" >/dev/null 2>&1; then
+        logger -t power-profile-ac "powerprofilesctl set $profile failed"
+    fi
+
+    if [ -w "$NO_TURBO" ]; then
+        if [ "$profile" = "power-saver" ]; then
+            printf '1\n' > "$NO_TURBO"
+        else
+            printf '0\n' > "$NO_TURBO"
+        fi
+    fi
+    logger -t power-profile-ac "applied profile=$profile no_turbo=$(cat "$NO_TURBO" 2>/dev/null)"
+}
+
+apply_auto() {
+    if ac_online; then
+        apply_profile balanced
+    else
+        apply_profile power-saver
+    fi
+}
+
+case "${1:-watch}" in
+    apply-profile)
+        apply_profile "${2:-}"
+        ;;
+    auto-on)
+        systemctl enable --now power-profile-ac.service
+        ;;
+    auto-off)
+        # Detach the stop so stopping our own service does not deadlock.
+        ( sleep 1; systemctl disable --now power-profile-ac.service ) >/dev/null 2>&1 &
+        ;;
+    watch)
+        trap 'exit 0' TERM INT
+        apply_auto
+        if ac_online; then last=1; else last=0; fi
+        while true; do
+            sleep 2
+            if ac_online; then cur=1; else cur=0; fi
+            if [ "$cur" != "$last" ]; then
+                last=$cur
+                apply_auto
+            fi
+        done
+        ;;
+    *)
+        echo "usage: ${0##*/} {watch|apply-profile <performance|balanced|power-saver>|auto-on|auto-off}" >&2
+        exit 2
+        ;;
+esac

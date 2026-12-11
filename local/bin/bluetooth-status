@@ -16,6 +16,17 @@ if ! systemctl is-active --quiet bluetooth 2>/dev/null; then
     exit 0
 fi
 
+if command -v rfkill >/dev/null 2>&1; then
+    if rfkill list bluetooth 2>/dev/null | grep -q 'Hard blocked: yes'; then
+        printf '{"text":"\\uf294","tooltip":"Bluetooth is blocked by the hardware switch","class":"blocked"}\n'
+        exit 0
+    fi
+    if rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: yes'; then
+        printf '{"text":"\\uf294","tooltip":"Bluetooth is blocked by rfkill\\nRight-click to unblock","class":"blocked"}\n'
+        exit 0
+    fi
+fi
+
 powered=$(timeout "$TIMEOUT" bluetoothctl show 2>/dev/null |
     awk -F': ' '/Powered:/{print $2; exit}' || true)
 if [ "${powered:-no}" != "yes" ]; then

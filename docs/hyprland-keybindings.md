@@ -103,6 +103,7 @@ not bound.
 | `XF86AudioRaiseVolume` / `XF86AudioLowerVolume` | `wpctl` volume +/-5%; locked + repeating |
 | `XF86AudioMute` / `XF86AudioMicMute` | Toggle sink/source mute |
 | `XF86AudioNext` / `XF86AudioPause` / `XF86AudioPlay` / `XF86AudioPrev` | `playerctl`; locked |
+| `SUPER + M` | Toggle the music popup (`music-panel toggle-right`) |
 | `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | **HDMI-A-1** brightness via `hdmi-brightness up/down`; locked + repeating |
 | `SUPER + B` | Reset HDMI brightness to 100% |
 | `SUPER + SHIFT + B` | Toggle HDMI-only software dimming (`hdmi-soft-light toggle`) |

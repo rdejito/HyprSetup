@@ -1,0 +1,23 @@
+/* Thunar selection fix
+ *
+ * The Catppuccin GTK3 theme paints selected items in Thunar's views as
+ * near-white text (#eff1f5) on a 10%-opacity overlay of the current text
+ * colour:
+ *
+ *   .background.csd .view:selected {
+ *       color: #eff1f5;
+ *       background-color: alpha(currentColor, 0.1);
+ *   }
+ *
+ * On lighter thumbnails the white label disappears. Use the theme's mauve
+ * selection colours (dark text on opaque mauve) for both the icon view and
+ * the details/list view instead.
+ */
+.thunar .view:selected,
+.thunar .view:selected:focus,
+.thunar iconview.view:selected,
+.thunar treeview.view:selected,
+.thunar treeview.view:selected:focus {
+    background-color: #cba6f7;
+    color: #1e1e2e;
+}
