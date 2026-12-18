@@ -30,5 +30,6 @@ video/x-matroska=vlc.desktop
 video/x-msvideo=vlc.desktop
 
 [Added Associations]
-text/markdown=codium.desktop;sublime_text.desktop;
+text/markdown=sublime_text.desktop;
 application/pdf=ai.storyteller.pdfcraft.desktop;
+text/html=brave-browser.desktop;

@@ -21,3 +21,71 @@
     background-color: #cba6f7;
     color: #1e1e2e;
 }
+
+/* Thunar polish (Catppuccin Mocha: base #1e1e2e, surface0 #313244, mauve #cba6f7)
+ * Scoped to .thunar only; rules with no matching widget are inert.
+ */
+
+/* Header/path bar: elevated surface, rounded buttons */
+.thunar headerbar {
+    background-color: #313244;
+    border-bottom: 1px solid #181825;
+}
+.thunar headerbar button,
+.thunar toolbar button {
+    border-radius: 8px;
+}
+.thunar .path-bar button {
+    border-radius: 8px;
+    margin: 2px 1px;
+    padding: 3px 8px;
+}
+.thunar .path-bar button:hover {
+    background-color: alpha(#cba6f7, 0.18);
+}
+
+/* Location/search entries: rounded, mauve focus ring */
+.thunar entry {
+    border-radius: 8px;
+}
+.thunar entry:focus {
+    border-color: #cba6f7;
+    box-shadow: inset 0 0 0 1px #cba6f7;
+}
+
+/* Sidebar rows: rounded hover/selection already handled above */
+.thunar treeview.sidebar row,
+.thunar treeview.shortcuts-pane row {
+    border-radius: 8px;
+    padding: 2px 4px;
+}
+
+/* Icon/compact cells: breathing room, rounded hover */
+.thunar iconview.cell {
+    padding: 6px;
+    border-radius: 10px;
+}
+.thunar iconview.cell:hover {
+    background-color: alpha(#cba6f7, 0.14);
+}
+
+/* Details/compact rows */
+.thunar treeview.view row {
+    padding: 1px 2px;
+}
+
+/* Slim rounded scrollbars */
+.thunar scrollbar slider {
+    border-radius: 8px;
+    min-width: 8px;
+    min-height: 8px;
+}
+.thunar scrollbar slider:hover {
+    background-color: #cba6f7;
+}
+
+/* Status bar: quieter separation */
+.thunar .statusbar {
+    border-top: 1px solid alpha(#cba6f7, 0.25);
+    background-color: #181825;
+}
