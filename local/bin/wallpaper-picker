@@ -5,8 +5,14 @@ set -euo pipefail
 WALL_DIR="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
 HYPRPAPER_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf"
 WOFI_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/wofi/wallpaper"
+WOFI_STYLE="${XDG_CONFIG_HOME:-$HOME/.config}/wofi/wallpaper.css"
 # Fixed path used by the SDDM theme; theme.conf already points here.
 SDDM_WALLPAPER="/usr/share/sddm/themes/catppuccin-mocha-custom/backgrounds/wallpaper.jpg"
+
+# Cached previews so wofi doesn't load full-size wallpapers on every open.
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper-picker/thumbs"
+THUMB_W=480
+THUMB_H=270
 
 if [[ ! -d "$WALL_DIR" ]]; then
     notify-send -u critical "Wallpaper picker" "Wallpaper directory not found: $WALL_DIR" 2>/dev/null || \
@@ -31,17 +37,45 @@ if [[ ${#files[@]} -eq 0 ]]; then
     exit 1
 fi
 
+thumb_for() {
+    local src="$1" key thumb tmp
+    key="$(printf '%s|%s|%s|%s' "$src" "$(stat -c '%y' "$src" 2>/dev/null || stat -c '%s' "$src")" "$THUMB_W" "$THUMB_H" | sha1sum | awk '{print $1}')"
+    thumb="$CACHE_DIR/$key.jpg"
+
+    [[ -f "$thumb" ]] && { printf '%s\n' "$thumb"; return 0; }
+
+    mkdir -p "$CACHE_DIR"
+    tmp="$thumb.tmp.$$.jpg"
+
+    if command -v magick >/dev/null 2>&1; then
+        magick "$src" -strip -thumbnail "${THUMB_W}x${THUMB_H}^" -gravity center -extent "${THUMB_W}x${THUMB_H}" -quality 88 "$tmp" 2>/dev/null && mv -f "$tmp" "$thumb" || rm -f "$tmp"
+    elif command -v convert >/dev/null 2>&1; then
+        convert "$src" -strip -thumbnail "${THUMB_W}x${THUMB_H}^" -gravity center -extent "${THUMB_W}x${THUMB_H}" -quality 88 "$tmp" 2>/dev/null && mv -f "$tmp" "$thumb" || rm -f "$tmp"
+    fi
+
+    if [[ -f "$thumb" ]]; then
+        printf '%s\n' "$thumb"
+    else
+        printf '%s\n' "$src"
+    fi
+}
+
 # Wofi image escape format: img:<file>:text:<label>
 # dmenu-parse_action=true in $WOFI_CONF makes wofi print just <label>.
 menu() {
-    local f rel
+    local f rel img
     for f in "${files[@]}"; do
         rel="${f#"$WALL_DIR"/}"
-        printf 'img:%s:text:%s\n' "$f" "$rel"
+        img="$(thumb_for "$f")"
+        printf 'img:%s:text:%s\n' "$img" "$rel"
     done
 }
 
-choice="$(menu | wofi --dmenu --conf "$WOFI_CONF")" || exit 0
+count=${#files[@]}
+wofi_args=(--dmenu --conf "$WOFI_CONF" --prompt "Wallpapers (${count})")
+[[ -f "$WOFI_STYLE" ]] && wofi_args+=(--style "$WOFI_STYLE")
+
+choice="$(menu | wofi "${wofi_args[@]}")" || exit 0
 [[ -z "$choice" ]] && exit 0
 
 # Resolve the selection to a full path. Normally wofi returns the relative

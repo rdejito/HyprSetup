@@ -1,12 +1,18 @@
 # Dedicated wofi config for the wallpaper picker
-width=900
-height=550
+width=1500
+height=380
 location=center
+show=dmenu
 prompt=Wallpaper
-filter_rate=40
+filter_rate=100
 allow_markup=false
 allow_images=true
-image_size=160
+image_size=260
+columns=5
+lines=1
+hide_scroll=true
+content_halign=center
+halign=fill
 gtk_dark=true
 layer=overlay
 cache_file=/dev/null
