@@ -14,6 +14,7 @@ vim.keymap.set("v", "<leader>y", '"+y', { desc = "Yank selection to system clipb
 
 -- File/navigation
 vim.keymap.set("n", "<leader>f", "<cmd>Ex<CR>", { desc = "Open netrw", silent = true })
+vim.keymap.set("n", "<leader>ff", "<cmd>Telescope find_files<CR>", { desc = "Telescope find files", silent = true })
 vim.keymap.set("n", "<leader>ml", list_marked_netrw_files, { desc = "List netrw marked files", silent = true })
 vim.keymap.set("n", "<leader>b", "<cmd>Telescope buffers<CR>", { desc = "Telescope buffers", silent = true })
 vim.keymap.set("n", "<leader>lg", "<cmd>Telescope live_grep<CR>", { desc = "Telescope live grep", silent = true })
@@ -22,6 +23,16 @@ vim.keymap.set("n", "<leader>?", "<cmd>Telescope keymaps<CR>", { desc = "Telesco
 -- Quickfix
 vim.keymap.set("n", "<M-j>", "<cmd>cnext<CR>", { desc = "Next quickfix item", silent = true })
 vim.keymap.set("n", "<M-k>", "<cmd>cprev<CR>", { desc = "Previous quickfix item", silent = true })
+
+-- Mason (LSP/DAP/tools installer)
+vim.keymap.set("n", "<leader>nm", "<cmd>Mason<CR>", { desc = "Mason: install packages", silent = true })
+
+vim.api.nvim_create_autocmd("FileType", {
+	pattern = "mason",
+	callback = function()
+		vim.wo.winbar = " i:install  u:update  U:update-all  X:uninstall  /:filter  g?:help "
+	end,
+})
 
 -- Diagnostics
 vim.api.nvim_create_user_command("Diagnose", function(opts)

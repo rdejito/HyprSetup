@@ -43,16 +43,29 @@ packages, `paru`. Internet access for packages and fonts.
 ```sh
 git clone <this-repo-url> ~/HyprSetup
 cd ~/HyprSetup
-./install.sh --dry-run     # see exactly what will happen
-./install.sh               # link configs, scripts, cursor, wallpapers
+./install.sh --dry-run     # preview the full install (no changes)
+./install.sh               # full install (dotfiles + packages + shell + SDDM)
 ```
 
-Then, as desired:
+`./install.sh` is the main installer. By default it does everything:
+
+- links configs/scripts/cursor/wallpapers/desktop entries into `$HOME`
+- installs packages from `packages/pacman.txt` and `packages/aur.txt`
+- links shell files and installs oh-my-zsh + the `mauveine` theme
+- installs the SDDM theme (asks for sudo)
+
+The installer prints each step, shows the exact command being run, and ends
+with a summary (linked/backed up/warnings). On errors it stops and reports the
+failing command/line instead of exiting silently.
+
+If you want only part of the setup:
 
 ```sh
-./install.sh --packages    # install pacman + AUR package lists
-./install.sh --shell       # link .zshrc/.bashrc and install oh-my-zsh
-./install.sh --sddm        # install the SDDM login theme (needs sudo)
+./install.sh --dotfiles-only              # only link dotfiles/configs
+./install.sh --no-packages                # skip pacman/AUR package install
+./install.sh --no-shell                   # skip .zshrc/.bashrc/oh-my-zsh/theme
+./install.sh --no-sddm                    # skip SDDM theme install
+./install.sh --no-packages --no-sddm      # dotfiles + shell only
 ```
 
 Log out and back in (or reboot) to start the new session.
@@ -61,10 +74,12 @@ Log out and back in (or reboot) to start the new session.
 
 | Option | Effect |
 |---|---|
+| *(none)* | Full install: dotfiles + packages + shell + SDDM |
 | `-n`, `--dry-run` | Show what would happen, change nothing |
-| `-p`, `--packages` | Install `packages/pacman.txt` then `packages/aur.txt` |
-| `-s`, `--shell` | Link `.zshrc`/`.bashrc` and install oh-my-zsh if missing |
-| `--sddm` | Run `sudo sddm/install.sh` to install the login theme |
+| `--dotfiles-only` | Only link dotfiles/configs/scripts (skip packages/shell/SDDM) |
+| `--no-packages` | Skip pacman/AUR package install |
+| `--no-shell` | Skip shell files / oh-my-zsh / mauveine theme |
+| `--no-sddm` | Skip SDDM theme install |
 | `-h`, `--help` | Usage |
 
 ## What gets linked where
@@ -104,7 +119,9 @@ git clone https://aur.archlinux.org/paru.git /tmp/paru
 cd /tmp/paru && makepkg -si
 ```
 
-Then `./install.sh --packages` can install the rest of the AUR packages.
+Then `./install.sh` can install the rest of the AUR packages (package install
+runs by default). The installer runs pacman/paru in the foreground (no hidden
+output), so you can see progress and any prompts/errors.
 
 ## SDDM login theme
 

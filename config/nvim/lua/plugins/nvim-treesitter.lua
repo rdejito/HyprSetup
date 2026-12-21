@@ -4,12 +4,22 @@ local languages = {
 	"html",
 	"javascript",
 	"typescript",
+	"tsx",
+	"json",
 	"java",
 	"rust",
 	"markdown",
 	"markdown_inline",
 	"lua",
 }
+
+-- Filetypes that differ from their tree-sitter language name
+-- (javascriptreact -> javascript, typescriptreact -> tsx).
+local filetypes = vim.list_extend(vim.deepcopy(languages), {
+	"javascriptreact",
+	"typescriptreact",
+	"jsonc",
+})
 
 return {
 	"nvim-treesitter/nvim-treesitter",
@@ -37,7 +47,7 @@ return {
 		local group = vim.api.nvim_create_augroup("user_treesitter_start", { clear = true })
 		vim.api.nvim_create_autocmd("FileType", {
 			group = group,
-			pattern = languages,
+			pattern = filetypes,
 			callback = function(args)
 				pcall(vim.treesitter.start, args.buf)
 			end,

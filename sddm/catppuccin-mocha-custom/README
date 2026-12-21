@@ -1,31 +1,42 @@
-1. INTRODUCTION
+Catppuccin Mocha Mauveine (SDDM theme)
+======================================
 
-  In Hindi, 'maya' refers to 'material wealth'.
+A bold Catppuccin Mocha login theme for the HyprSetup Hyprland rice.
 
-  This is a simple 'material' inspired SDDM theme.
+Design
+------
+- Left hero: greeting, oversized clock/date, host/session context.
+- Right panel: glass login card with clear focus states, session/layout
+  selectors, and a prominent sign-in action.
+- Catppuccin Mocha palette (mauve/pink accents) with wallpaper scrim/vignette
+  so varied wallpapers remain readable.
 
+Integration
+-----------
+- Installed by: `sudo ./sddm/install.sh` (from the repo root)
+- SDDM config:  `sddm/50-custom.conf` (Current=catppuccin-mocha-custom)
+- Wallpaper:    `backgrounds/wallpaper.jpg` (this same path is updated by
+  `local/bin/wallpaper-picker` when you pick a wallpaper)
 
-2. BACKGROUND
+Files
+-----
+- Main.qml          Theme UI and login logic
+- theme.conf        Palette/background config
+- components/       Small QML components (PowerChip.qml)
+- backgrounds/      Default/login wallpaper
+- images/           Icons used by SDDM components
 
-   While contributing new translations, I tried testing them on
-   my working Linux machine. But only few strings appeared to be
-   translated.
+Notes
+-----
+- Uses SDDM Qt5 theme API (QtQuick 2.0 / SddmComponents 2.0).
+- Fonts are expected from the system (Noto Sans / JetBrainsMono Nerd Font).
+- SDDM is not restarted by the installer; log out/reboot to see changes.
 
-   Took some time, to discover that SDDM theme on my desktop was
-   not using strings from SDDM. Few other themes I tried, weren't
-   using all the strings.
+Testing (on a system with SDDM installed)
+-----------------------------------------
+  sddm-greeter --test-mode --theme /usr/share/sddm/themes/catppuccin-mocha-custom
 
-   Necessity to test translations was the driving force behind
-   this theme. The 'material' inspiration helps in keeping focus
-   on original intent.
-
-
-3. ACKNOWLEDGEMENTS
-
-   1. The basic theme and colors are material inspired.
-
-   2. Material Icons have been used from:
-        https://design.google.com/icons/
-
-   3. Open Sans Condensed font from Font Squirrel.
-        https://www.fontsquirrel.com/
+Credits
+-------
+Built on SDDM's maya theme component structure by Sanjeev Premi (MIT/CC-BY-SA
+as noted in original files), redesigned for HyprSetup.

@@ -49,19 +49,6 @@ vim.cmd.colorscheme("catppuccin")
 -- Clear search highlight with Esc
 vim.keymap.set("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "Clear search highlight", silent = true })
 
--- Plugin setup: hbac (auto-close unused buffers)
-local ok_hbac, hbac = pcall(require, "hbac")
-if ok_hbac then
-	hbac.setup({
-		autoclose = true, -- set to false to close manually
-		threshold = 20, -- start closing unedited buffers once this many are open
-		close_command = function(bufnr)
-			vim.api.nvim_buf_delete(bufnr, {})
-		end,
-		close_buffers_with_windows = false,
-	})
-end
-
 -- Neovide
 local function setup_neovide()
 	vim.g.neovide_fullscreen = true

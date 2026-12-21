@@ -116,6 +116,9 @@ fi
 
 [ "$DRY_RUN" = 1 ] && warn "dry run: nothing will be changed"
 
+log "Theme source: $SRC"
+log "Destination:  $DST"
+
 # --- link/copy the theme, backing up whatever is in the way ------------------
 if [ -L "$DST" ] && [ "$(readlink -f "$DST")" = "$(readlink -f "$SRC")" ]; then
     log "ok      $DST"

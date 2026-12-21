@@ -1,8 +1,6 @@
 //
-// Catppuccin Mocha "Nocturne" greeter
-//
-// A custom SDDM theme built on SDDM's maya component set.
-// Layout: ambient wallpaper + glass login card + oversized clock.
+// Catppuccin Mocha "Mauveine" greeter
+// A bold, readable SDDM theme for the HyprSetup rice.
 //
 
 import QtQuick 2.0
@@ -15,34 +13,62 @@ Rectangle {
 
     property string sansFont: "Noto Sans"
     property string monoFont: "JetBrainsMono Nerd Font"
+    property string displayFont: "JetBrainsMono Nerd Font"
 
     property color cBase: config.primaryDark ? config.primaryDark : "#11111B"
+    property color cMantle: "#181825"
+    property color cCrust: "#11111B"
     property color cSurface: config.primaryHue3 ? config.primaryHue3 : "#181825"
+    property color cSurface0: "#313244"
+    property color cSurface1: "#45475A"
     property color cOverlay: config.primaryShade ? config.primaryShade : "#1E1E2E"
     property color cText: config.normalText ? config.normalText : "#CDD6F4"
     property color cSubtext: "#A6ADC8"
+    property color cMuted: "#7F849C"
     property color cLavender: config.accentShade ? config.accentShade : "#CBA6F7"
     property color cPink: config.accentLight ? config.accentLight : "#F5C2E7"
     property color cGreen: config.successText ? config.successText : "#A6E3A1"
     property color cRed: config.failureText ? config.failureText : "#F38BA8"
     property color cYellow: config.warningText ? config.warningText : "#F9E2AF"
     property color cTeal: "#94E2D5"
+    property color cPeach: "#FAB387"
 
     property real uiScale: Math.max(0.72, Math.min(width / 1920, height / 1080))
-    property real cardWidth: Math.min(root.width * 0.41, 460 * uiScale)
-    property real cardHeight: Math.min(root.height * 0.78, 560 * uiScale)
+    property real cardWidth: Math.min(root.width * 0.42, 500 * uiScale)
+    property real cardHeight: Math.min(root.height * 0.82, 620 * uiScale)
     property real sideMargin: Math.max(56 * uiScale, root.width * 0.07)
 
     property date now: new Date()
     property string greeting: {
         var h = root.now.getHours();
+        if (h < 5) return "Good night";
         if (h < 12) return "Good morning";
         if (h < 18) return "Good afternoon";
         return "Good evening";
     }
     property bool busy: false
+    property string statusKind: "idle" // idle | busy | error | ok | info
+    property string displayName: userNameBox.text !== "" ? userNameBox.text : (userModel.lastUser ? userModel.lastUser : "there")
 
     TextConstants { id: textConstants }
+
+    function setStatus(kind, message, color) {
+        root.statusKind = kind;
+        statusText.text = message;
+        statusText.color = color;
+    }
+
+    signal tryLogin()
+
+    onTryLogin: {
+        if (root.busy)
+            return;
+
+        root.busy = true;
+        setStatus("busy", "Authenticating...", cLavender);
+        var sessionIndex = (typeof sessionBox.index !== "undefined" && sessionBox.index >= 0) ? sessionBox.index : 0;
+        sddm.login(userNameBox.text, passwordBox.text, sessionIndex);
+    }
 
     Timer {
         interval: 1000
@@ -56,37 +82,22 @@ Rectangle {
 
         onLoginSucceeded: {
             root.busy = false;
-            statusText.text = textConstants.loginSucceeded;
-            statusText.color = cGreen;
-            animSuccess.start();
+            setStatus("ok", textConstants.loginSucceeded, cGreen);
+            successFlash.restart();
         }
 
         onLoginFailed: {
             root.busy = false;
             passwordBox.text = "";
-            statusText.text = textConstants.loginFailed;
-            statusText.color = cRed;
-            animFailure.start();
+            setStatus("error", textConstants.loginFailed + "  —  try again", cRed);
+            errorShake.restart();
+            passwordBox.focus = true;
         }
 
         onInformationMessage: {
             root.busy = false;
-            statusText.text = message;
-            statusText.color = cYellow;
-            animFailure.start();
+            setStatus("info", message, cYellow);
         }
-    }
-
-    signal tryLogin()
-
-    onTryLogin: {
-        if (root.busy)
-            return;
-
-        root.busy = true;
-        statusText.text = textConstants.prompt;
-        statusText.color = cSubtext;
-        sddm.login(userNameBox.text, passwordBox.text, sessionBox.index);
     }
 
     //
@@ -99,462 +110,590 @@ Rectangle {
     }
 
     //
-    // Dark scrim so the UI stays readable
+    // Cinematic scrim (keeps wallpaper visible, UI readable)
     //
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.00; color: "#B311111B" }
-            GradientStop { position: 0.55; color: "#D911111B" }
-            GradientStop { position: 1.00; color: "#F011111B" }
+            GradientStop { position: 0.0; color: "#7A0B0B12" }
+            GradientStop { position: 0.35; color: "#A811111B" }
+            GradientStop { position: 1.0; color: "#EC0B0B12" }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: "#CC11111B" }
+            GradientStop { position: 0.45; color: "#6611111B" }
+            GradientStop { position: 1.0; color: "#2211111B" }
+        }
+    }
+
+    // Subtle vignette edges
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#33000000" }
+            GradientStop { position: 0.5; color: "#00000000" }
+            GradientStop { position: 1.0; color: "#66000000" }
         }
     }
 
     //
-    // Ambient Catppuccin glows
+    // Ambient glows
     //
     Rectangle {
-        width: 660 * uiScale
-        height: 660 * uiScale
-        x: -240 * uiScale
-        y: -280 * uiScale
+        width: 760 * uiScale
+        height: 760 * uiScale
+        x: -260 * uiScale
+        y: -320 * uiScale
         radius: width / 2
         color: cLavender
-        opacity: 0.10
-
+        opacity: 0.11
         SequentialAnimation on opacity {
             running: true
             loops: Animation.Infinite
-            NumberAnimation { to: 0.16; duration: 7000 }
-            NumberAnimation { to: 0.10; duration: 7000 }
+            NumberAnimation { to: 0.17; duration: 5200; easing.type: Easing.InOutSine }
+            NumberAnimation { to: 0.10; duration: 5200; easing.type: Easing.InOutSine }
         }
     }
 
     Rectangle {
-        width: 540 * uiScale
-        height: 540 * uiScale
-        x: root.width * 0.72
-        y: root.height * 0.62
+        width: 620 * uiScale
+        height: 620 * uiScale
+        x: root.width * 0.62
+        y: root.height * 0.52
         radius: width / 2
         color: cPink
-        opacity: 0.08
-
+        opacity: 0.07
         SequentialAnimation on opacity {
             running: true
             loops: Animation.Infinite
-            NumberAnimation { to: 0.14; duration: 9000 }
-            NumberAnimation { to: 0.08; duration: 9000 }
+            NumberAnimation { to: 0.13; duration: 7000; easing.type: Easing.InOutSine }
+            NumberAnimation { to: 0.07; duration: 7000; easing.type: Easing.InOutSine }
         }
     }
 
     Rectangle {
         width: 280 * uiScale
         height: 280 * uiScale
-        x: root.width * 0.46
-        y: -120 * uiScale
+        x: root.width * 0.42
+        y: root.height * 0.12
         radius: width / 2
         color: cTeal
-        opacity: 0.06
+        opacity: 0.05
     }
 
     //
-    // Decorative rings
+    // Decorative frame lines (gives "riced" structure)
     //
     Rectangle {
-        x: root.width * 0.06
-        y: root.height * 0.60
-        width: 380 * uiScale
-        height: 380 * uiScale
-        radius: width / 2
-        color: "transparent"
-        border.color: cLavender
-        border.width: 1
-        opacity: 0.16
+        anchors.left: parent.left
+        anchors.leftMargin: 28 * uiScale
+        anchors.top: parent.top
+        anchors.topMargin: 28 * uiScale
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 28 * uiScale
+        width: 1
+        color: "#22CBA6F7"
     }
-
     Rectangle {
-        x: root.width * 0.06 + 34 * uiScale
-        y: root.height * 0.60 + 34 * uiScale
-        width: 312 * uiScale
-        height: 312 * uiScale
-        radius: width / 2
-        color: "transparent"
-        border.color: cPink
-        border.width: 1
-        opacity: 0.12
+        anchors.left: parent.left
+        anchors.leftMargin: 28 * uiScale
+        anchors.top: parent.top
+        anchors.topMargin: 28 * uiScale
+        width: 42 * uiScale
+        height: 1
+        color: "#55CBA6F7"
+    }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.leftMargin: 28 * uiScale
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 28 * uiScale
+        width: 42 * uiScale
+        height: 1
+        color: "#55CBA6F7"
     }
 
     //
-    // Hero / clock
+    // Hero / left pane
     //
     Item {
         id: hero
         anchors.left: parent.left
         anchors.leftMargin: root.sideMargin
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(root.width * 0.48, 760 * uiScale)
-        height: 500 * uiScale
+        anchors.verticalCenterOffset: -10 * uiScale
+        width: Math.min(root.width - root.cardWidth - root.sideMargin * 3, 760 * uiScale)
+        height: 520 * uiScale
 
-        Rectangle {
-            x: 0
-            y: 4 * uiScale
-            width: 46 * uiScale
-            height: 3 * uiScale
-            radius: 1.5 * uiScale
-            color: cPink
+        // Eyebrow
+        Row {
+            id: eyebrow
+            x: 0; y: 0
+            spacing: 12 * uiScale
+            Rectangle {
+                width: 34 * uiScale; height: 2 * uiScale; radius: 1
+                color: cPink
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                text: "HYPRLAND  /  ARCH LINUX"
+                color: cLavender
+                font.family: monoFont
+                font.pixelSize: 12 * uiScale
+                font.bold: true
+                font.letterSpacing: 2.2
+            }
         }
 
         Text {
-            x: 0
-            y: 24 * uiScale
-            text: "A R C H   /   H Y P R L A N D"
-            color: cLavender
-            font.family: monoFont
-            font.pixelSize: 12 * uiScale
-            font.bold: true
-        }
-
-        Text {
-            x: 0
-            y: 64 * uiScale
-            text: root.greeting
+            id: greetLine
+            x: 0; y: 34 * uiScale
+            text: root.greeting + ","
             color: cSubtext
             font.family: sansFont
             font.pixelSize: 24 * uiScale
         }
 
         Text {
-            x: 0
-            y: 98 * uiScale
+            id: nameLine
+            x: 0; y: 66 * uiScale
             width: parent.width
-            text: userModel.lastUser ? userModel.lastUser : "there"
+            text: root.displayName
             color: cText
             font.family: sansFont
-            font.pixelSize: 46 * uiScale
+            font.pixelSize: 54 * uiScale
             font.bold: true
             elide: Text.ElideRight
         }
 
+        // Big clock
         Row {
-            x: 0
-            y: 156 * uiScale
-            height: 112 * uiScale
+            id: clockRow
+            x: -2 * uiScale
+            y: 148 * uiScale
             spacing: 14 * uiScale
 
             Text {
                 id: clockText
-                anchors.verticalCenter: parent.verticalCenter
                 text: Qt.formatDateTime(root.now, "hh:mm")
                 color: cText
-                font.family: monoFont
-                font.pixelSize: 92 * uiScale
+                font.family: displayFont
+                font.pixelSize: 118 * uiScale
                 font.weight: Font.Light
+                style: Text.Normal
             }
 
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.verticalCenterOffset: 22 * uiScale
-                text: Qt.formatDateTime(root.now, "AP")
-                color: cLavender
-                font.family: sansFont
-                font.pixelSize: 18 * uiScale
-                font.bold: true
+            Column {
+                anchors.top: parent.top
+                anchors.topMargin: 24 * uiScale
+                spacing: 4 * uiScale
+                Text {
+                    text: Qt.formatDateTime(root.now, "ss")
+                    color: cMuted
+                    font.family: monoFont
+                    font.pixelSize: 22 * uiScale
+                }
+                Text {
+                    text: Qt.formatDateTime(root.now, "AP")
+                    color: cLavender
+                    font.family: monoFont
+                    font.pixelSize: 18 * uiScale
+                    font.bold: true
+                    font.letterSpacing: 1.5
+                }
             }
         }
 
+        // Date
         Text {
-            x: 0
-            y: 286 * uiScale
-            text: Qt.formatDateTime(root.now, "dddd, d MMMM yyyy")
+            x: 0; y: 292 * uiScale
+            text: Qt.formatDateTime(root.now, "dddd, MMMM d yyyy")
             color: cText
             font.family: sansFont
-            font.pixelSize: 22 * uiScale
+            font.pixelSize: 24 * uiScale
         }
 
+        // Accent rule
         Rectangle {
-            x: 0
-            y: 330 * uiScale
-            width: Math.min(parent.width, 360 * uiScale)
+            x: 0; y: 338 * uiScale
+            width: Math.min(parent.width * 0.62, 420 * uiScale)
             height: 1
-            color: "#44CDD6F4"
+            color: "#33CDD6F4"
+            Rectangle {
+                width: 84 * uiScale; height: 2; radius: 1
+                anchors.verticalCenter: parent.verticalCenter
+                color: cLavender
+            }
         }
 
-        Text {
-            x: 0
-            y: 350 * uiScale
-            text: "Ready on " + sddm.hostName
-            color: cSubtext
-            font.family: sansFont
-            font.pixelSize: 15 * uiScale
-        }
+        // Context pills
+        Row {
+            x: 0; y: 360 * uiScale
+            spacing: 10 * uiScale
 
-        Text {
-            x: 0
-            y: 376 * uiScale
-            text: "Enter your password to continue"
-            color: cLavender
-            font.family: sansFont
-            font.pixelSize: 15 * uiScale
-        }
-    }
-
-    //
-    // Card shadow
-    //
-    Rectangle {
-        x: root.width - root.sideMargin - root.cardWidth
-        y: (root.height - root.cardHeight) / 2 + 12 * uiScale
-        width: root.cardWidth
-        height: root.cardHeight
-        radius: 24 * uiScale
-        color: "#990A0A12"
-    }
-
-    //
-    // Login card
-    //
-    Rectangle {
-        id: card
-        x: root.width - root.sideMargin - root.cardWidth
-        y: (root.height - root.cardHeight) / 2
-        width: root.cardWidth
-        height: root.cardHeight
-        radius: 24 * uiScale
-        color: "#D9181825"
-        border.color: "#66CBA6F7"
-        border.width: 1
-
-        Rectangle {
-            x: 28 * uiScale
-            y: 0
-            width: parent.width - 56 * uiScale
-            height: 2 * uiScale
-            color: cLavender
-            opacity: 0.85
-        }
-
-        Item {
-            anchors.fill: parent
-            anchors.margins: 32 * uiScale
-
-            Item {
-                id: cardHead
-                width: parent.width
-                height: 28 * uiScale
-
-                Rectangle {
-                    x: 0
-                    y: 10 * uiScale
-                    width: 8 * uiScale
-                    height: 8 * uiScale
-                    radius: 4 * uiScale
-                    color: cGreen
-                }
-
+            Rectangle {
+                width: hostLabel.implicitWidth + 24 * uiScale
+                height: 30 * uiScale
+                radius: 15 * uiScale
+                color: "#221E1E2E"
+                border.color: "#44CBA6F7"
+                border.width: 1
                 Text {
-                    x: 18 * uiScale
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "SIGN IN"
-                    color: cText
-                    font.family: monoFont
-                    font.pixelSize: 12 * uiScale
-                    font.bold: true
-                }
-
-                Text {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "MOCHA / " + sddm.hostName.toUpperCase()
-                    color: cLavender
+                    id: hostLabel
+                    anchors.centerIn: parent
+                    text: "󰟀  " + sddm.hostName
+                    color: cSubtext
                     font.family: monoFont
                     font.pixelSize: 11 * uiScale
                 }
             }
 
-            Column {
-                anchors.top: cardHead.bottom
-                anchors.topMargin: 24 * uiScale
-                width: parent.width
-                spacing: 10 * uiScale
-
+            Rectangle {
+                width: sessionPill.implicitWidth + 24 * uiScale
+                height: 30 * uiScale
+                radius: 15 * uiScale
+                color: "#221E1E2E"
+                border.color: "#44F5C2E7"
+                border.width: 1
                 Text {
+                    id: sessionPill
+                    anchors.centerIn: parent
+                    text: "󰍹  " + (sessionModel.lastIndex >= 0 ? "session ready" : "session")
+                    color: cSubtext
+                    font.family: monoFont
+                    font.pixelSize: 11 * uiScale
+                }
+            }
+        }
+
+        Text {
+            x: 0; y: 416 * uiScale
+            text: "authenticate to enter your workspace"
+            color: cMuted
+            font.family: monoFont
+            font.pixelSize: 12 * uiScale
+            font.letterSpacing: 0.4
+        }
+    }
+
+    //
+    // Login panel
+    //
+    Item {
+        id: cardWrap
+        x: root.width - root.sideMargin - root.cardWidth
+        y: (root.height - root.cardHeight) / 2
+        width: root.cardWidth
+        height: root.cardHeight
+
+        transform: Translate { id: cardShakeX; x: 0 }
+
+        // Shadow / depth
+        Rectangle {
+            anchors.fill: card
+            anchors.margins: -1
+            anchors.topMargin: 10 * uiScale
+            radius: card.radius + 1
+            color: "#66000000"
+        }
+
+        Rectangle {
+            id: card
+            anchors.fill: parent
+            radius: 26 * uiScale
+            color: "#D4141420"
+            border.color: root.statusKind === "error" ? "#88F38BA8" : "#55CBA6F7"
+            border.width: 1
+
+            Behavior on border.color { ColorAnimation { duration: 180 } }
+
+            // Top accent line
+            Rectangle {
+                x: 28 * uiScale; y: 0
+                width: parent.width - 56 * uiScale
+                height: 2 * uiScale
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "#00CBA6F7" }
+                    GradientStop { position: 0.2; color: cLavender }
+                    GradientStop { position: 0.8; color: cPink }
+                    GradientStop { position: 1.0; color: "#00F5C2E7" }
+                }
+                opacity: 0.9
+            }
+
+            // Subtle inner panel
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: parent.radius - 1
+                color: "transparent"
+                border.color: "#11FFFFFF"
+                border.width: 1
+            }
+
+            Column {
+                id: cardContent
+                anchors.fill: parent
+                anchors.leftMargin: 34 * uiScale
+                anchors.rightMargin: 34 * uiScale
+                anchors.topMargin: 30 * uiScale
+                anchors.bottomMargin: 28 * uiScale
+                spacing: 0
+
+                // Header
+                Item {
                     width: parent.width
+                    height: 54 * uiScale
+
+                    Row {
+                        spacing: 10 * uiScale
+                        anchors.verticalCenter: parent.verticalCenter
+                        Rectangle {
+                            width: 10 * uiScale; height: 10 * uiScale; radius: 5 * uiScale
+                            color: root.busy ? cYellow : (root.statusKind === "error" ? cRed : cGreen)
+                            anchors.verticalCenter: parent.verticalCenter
+                            SequentialAnimation on opacity {
+                                running: root.busy
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.25; duration: 500 }
+                                NumberAnimation { to: 1.0; duration: 500 }
+                            }
+                        }
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 2 * uiScale
+                            Text {
+                                text: "WELCOME BACK"
+                                color: cText
+                                font.family: monoFont
+                                font.pixelSize: 12 * uiScale
+                                font.bold: true
+                                font.letterSpacing: 2.0
+                            }
+                            Text {
+                                text: "sign in to " + sddm.hostName
+                                color: cMuted
+                                font.family: sansFont
+                                font.pixelSize: 12 * uiScale
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: badgeText.implicitWidth + 20 * uiScale
+                        height: 26 * uiScale
+                        radius: 13 * uiScale
+                        color: "#22CBA6F7"
+                        border.color: "#44CBA6F7"
+                        border.width: 1
+                        Text {
+                            id: badgeText
+                            anchors.centerIn: parent
+                            text: "MOCHA"
+                            color: cLavender
+                            font.family: monoFont
+                            font.pixelSize: 10 * uiScale
+                            font.bold: true
+                            font.letterSpacing: 1.5
+                        }
+                    }
+                }
+
+                Item { width: 1; height: 22 * uiScale }
+
+                // Username
+                Text {
                     text: "USERNAME"
                     color: cSubtext
                     font.family: monoFont
                     font.pixelSize: 11 * uiScale
                     font.bold: true
+                    font.letterSpacing: 1.4
                 }
-
-                TextBox {
-                    id: userNameBox
+                Item { width: 1; height: 8 * uiScale }
+                Rectangle {
                     width: parent.width
-                    height: 46 * uiScale
-                    color: "#241F30"
-                    borderColor: "#313244"
-                    focusColor: cLavender
-                    hoverColor: cPink
-                    radius: 10 * uiScale
-                    textColor: cText
-                    font.family: sansFont
-                    font.pixelSize: 16 * uiScale
+                    height: 50 * uiScale
+                    radius: 12 * uiScale
+                    color: "#1A1A25"
+                    border.color: userNameBox.focus ? cLavender : "#3A3548"
+                    border.width: userNameBox.focus ? 2 : 1
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
 
-                    KeyNavigation.tab: passwordBox
-                    KeyNavigation.backtab: loginButton
+                    Text {
+                        x: 14 * uiScale
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: ""
+                        color: userNameBox.focus ? cLavender : cMuted
+                        font.family: monoFont
+                        font.pixelSize: 14 * uiScale
+                    }
 
-                    Keys.onReturnPressed: passwordBox.focus = true
+                    TextBox {
+                        id: userNameBox
+                        anchors.fill: parent
+                        anchors.leftMargin: 38 * uiScale
+                        anchors.rightMargin: 10 * uiScale
+                        anchors.topMargin: 2
+                        anchors.bottomMargin: 2
+                        color: "transparent"
+                        borderColor: "transparent"
+                        focusColor: "transparent"
+                        hoverColor: "transparent"
+                        textColor: cText
+                        font.family: sansFont
+                        font.pixelSize: 16 * uiScale
+
+                        KeyNavigation.tab: passwordBox
+                        KeyNavigation.backtab: loginButton
+                        Keys.onReturnPressed: passwordBox.focus = true
+                    }
                 }
 
+                Item { width: 1; height: 18 * uiScale }
+
+                // Password
                 Text {
-                    width: parent.width
                     text: "PASSWORD"
                     color: cSubtext
                     font.family: monoFont
                     font.pixelSize: 11 * uiScale
                     font.bold: true
+                    font.letterSpacing: 1.4
                 }
-
-                PasswordBox {
-                    id: passwordBox
+                Item { width: 1; height: 8 * uiScale }
+                Rectangle {
                     width: parent.width
-                    height: 46 * uiScale
-                    color: "#241F30"
-                    borderColor: "#313244"
-                    focusColor: cLavender
-                    hoverColor: cPink
-                    radius: 10 * uiScale
-                    textColor: cText
-                    font.family: sansFont
-                    font.pixelSize: 16 * uiScale
+                    height: 50 * uiScale
+                    radius: 12 * uiScale
+                    color: "#1A1A25"
+                    border.color: passwordBox.focus ? cLavender : "#3A3548"
+                    border.width: passwordBox.focus ? 2 : 1
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
 
-                    image: "images/ic_warning_white_24px.svg"
-                    tooltipEnabled: true
-                    tooltipText: textConstants.capslockWarning
-                    tooltipFG: cText
-                    tooltipBG: "#313244"
+                    Text {
+                        x: 14 * uiScale
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: ""
+                        color: passwordBox.focus ? cLavender : cMuted
+                        font.family: monoFont
+                        font.pixelSize: 14 * uiScale
+                    }
 
-                    KeyNavigation.tab: sessionBox
-                    KeyNavigation.backtab: userNameBox
+                    PasswordBox {
+                        id: passwordBox
+                        anchors.fill: parent
+                        anchors.leftMargin: 38 * uiScale
+                        anchors.rightMargin: 10 * uiScale
+                        anchors.topMargin: 2
+                        anchors.bottomMargin: 2
+                        color: "transparent"
+                        borderColor: "transparent"
+                        focusColor: "transparent"
+                        hoverColor: "transparent"
+                        textColor: cText
+                        font.family: sansFont
+                        font.pixelSize: 16 * uiScale
+                        focus: true
 
-                    Keys.onPressed: {
-                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.tryLogin();
-                            event.accepted = true;
+                        image: "images/ic_warning_white_24px.svg"
+                        tooltipEnabled: true
+                        tooltipText: textConstants.capslockWarning
+                        tooltipFG: cText
+                        tooltipBG: "#313244"
+
+                        KeyNavigation.tab: sessionBox
+                        KeyNavigation.backtab: userNameBox
+
+                        Keys.onPressed: {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                root.tryLogin();
+                                event.accepted = true;
+                            }
                         }
                     }
                 }
 
+                // Spacer / hint area
                 Item {
                     width: parent.width
-                    height: 6 * uiScale
+                    height: 18 * uiScale
                 }
 
+                // Session / layout row
                 Row {
                     width: parent.width
-                    height: 62 * uiScale
-                    spacing: 12 * uiScale
+                    height: 68 * uiScale
+                    spacing: 14 * uiScale
 
                     Item {
-                        width: (parent.width - 12 * uiScale) / 2
+                        width: (parent.width - 14 * uiScale) / 2
                         height: parent.height
-
                         Text {
-                            x: 0
-                            y: 0
                             text: "SESSION"
                             color: cSubtext
                             font.family: monoFont
-                            font.pixelSize: 11 * uiScale
+                            font.pixelSize: 10 * uiScale
                             font.bold: true
+                            font.letterSpacing: 1.4
                         }
-
                         ComboBox {
                             id: sessionBox
                             y: 20 * uiScale
                             width: parent.width
-                            height: 40 * uiScale
-
+                            height: 42 * uiScale
                             model: sessionModel
                             index: sessionModel.lastIndex
-
-                            color: "#241F30"
-                            borderColor: "#313244"
+                            color: "#1A1A25"
+                            borderColor: activeFocus ? cLavender : "#3A3548"
                             focusColor: cLavender
                             hoverColor: cPink
                             textColor: cText
-                            menuColor: "#EE181825"
-
+                            menuColor: "#F0181825"
                             font.family: sansFont
                             font.pixelSize: 14 * uiScale
-
                             arrowIcon: "images/ic_arrow_drop_down_white_24px.svg"
                             arrowColor: cLavender
-
                             KeyNavigation.tab: layoutBox
                             KeyNavigation.backtab: passwordBox
                         }
                     }
 
                     Item {
-                        width: (parent.width - 12 * uiScale) / 2
+                        width: (parent.width - 14 * uiScale) / 2
                         height: parent.height
-
                         Text {
-                            x: 0
-                            y: 0
                             text: "LAYOUT"
                             color: cSubtext
                             font.family: monoFont
-                            font.pixelSize: 11 * uiScale
+                            font.pixelSize: 10 * uiScale
                             font.bold: true
+                            font.letterSpacing: 1.4
                         }
-
                         LayoutBox {
                             id: layoutBox
                             y: 20 * uiScale
                             width: parent.width
-                            height: 40 * uiScale
-
-                            color: "#241F30"
-                            borderColor: "#313244"
+                            height: 42 * uiScale
+                            color: "#1A1A25"
+                            borderColor: activeFocus ? cLavender : "#3A3548"
                             focusColor: cLavender
                             hoverColor: cPink
                             textColor: cText
-                            menuColor: "#EE181825"
-
+                            menuColor: "#F0181825"
                             font.family: sansFont
                             font.pixelSize: 14 * uiScale
-
                             arrowIcon: "images/ic_arrow_drop_down_white_24px.svg"
                             arrowColor: cLavender
-
-                            rowDelegate: Component {
-                                Rectangle {
-                                    color: "transparent"
-
-                                    Image {
-                                        id: flag
-                                        source: "/usr/share/sddm/flags/%1.png".arg(modelItem ? modelItem.modelData.shortName : "zz")
-                                        anchors.left: parent.left
-                                        anchors.top: parent.top
-                                        anchors.bottom: parent.bottom
-                                        anchors.margins: 4 * uiScale
-                                        fillMode: Image.PreserveAspectFit
-                                    }
-
-                                    Text {
-                                        anchors.left: flag.right
-                                        anchors.top: parent.top
-                                        anchors.bottom: parent.bottom
-                                        anchors.margins: 4 * uiScale
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: modelItem ? modelItem.modelData.shortName : "zz"
-                                        color: cText
-                                        font.family: sansFont
-                                        font.pixelSize: 13 * uiScale
-                                    }
-                                }
-                            }
 
                             KeyNavigation.tab: loginButton
                             KeyNavigation.backtab: sessionBox
@@ -562,92 +701,150 @@ Rectangle {
                     }
                 }
 
+                Item { width: 1; height: 22 * uiScale }
+
+                // Login button
                 Rectangle {
                     id: loginButton
                     width: parent.width
-                    height: 50 * uiScale
-                    radius: 12 * uiScale
+                    height: 52 * uiScale
+                    radius: 14 * uiScale
+                    property bool hovered: loginMouse.containsMouse
+                    property bool pressed: loginMouse.pressed
+                    scale: pressed ? 0.995 : 1.0
+                    Behavior on scale { NumberAnimation { duration: 80 } }
+
                     gradient: Gradient {
-                        GradientStop { position: 0.00; color: cLavender }
-                        GradientStop { position: 1.00; color: cPink }
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: loginButton.hovered ? "#D8B8FF" : cLavender }
+                        GradientStop { position: 1.0; color: loginButton.hovered ? "#F7D0EA" : cPink }
                     }
 
-                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                    border.color: loginButton.activeFocus ? cText : "#33FFFFFF"
+                    border.width: loginButton.activeFocus ? 2 : 1
 
-                    Text {
+                    Row {
                         anchors.centerIn: parent
-                        text: "Sign in  →"
-                        color: "#11111B"
-                        font.family: sansFont
-                        font.pixelSize: 17 * uiScale
-                        font.bold: true
+                        spacing: 10 * uiScale
+                        Text {
+                            text: root.busy ? "Signing in..." : "Enter workspace"
+                            color: "#181825"
+                            font.family: sansFont
+                            font.pixelSize: 16 * uiScale
+                            font.bold: true
+                        }
+                        Text {
+                            visible: !root.busy
+                            text: "→"
+                            color: "#181825"
+                            font.family: sansFont
+                            font.pixelSize: 18 * uiScale
+                            font.bold: true
+                        }
                     }
 
                     MouseArea {
+                        id: loginMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-
-                        onEntered: loginButton.opacity = 0.88
-                        onExited: loginButton.opacity = 1.0
                         onClicked: root.tryLogin()
                     }
 
                     KeyNavigation.tab: userNameBox
                     KeyNavigation.backtab: layoutBox
-
                     Keys.onReturnPressed: root.tryLogin()
                     Keys.onSpacePressed: root.tryLogin()
                 }
 
-                Text {
-                    id: statusText
+                Item { width: 1; height: 14 * uiScale }
+
+                // Status line
+                Item {
                     width: parent.width
-                    height: 22 * uiScale
-                    text: textConstants.prompt
-                    color: cSubtext
-                    font.family: sansFont
-                    font.pixelSize: 13 * uiScale
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                    height: 24 * uiScale
+
+                    Text {
+                        id: statusText
+                        anchors.centerIn: parent
+                        width: parent.width
+                        text: textConstants.prompt
+                        color: cSubtext
+                        font.family: sansFont
+                        font.pixelSize: 13 * uiScale
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
                 }
 
+                Item { width: 1; height: 6 * uiScale }
+
+                // Busy/progress bar
                 Rectangle {
                     id: busyTrack
                     width: parent.width
                     height: 3 * uiScale
-                    radius: 1.5 * uiScale
+                    radius: 2 * uiScale
                     color: "#22CDD6F4"
-                    visible: root.busy
+                    opacity: root.busy ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
 
                     Rectangle {
                         id: busyFill
-                        width: 0
                         height: parent.height
+                        width: 80 * uiScale
                         radius: parent.radius
-                        color: cLavender
-
-                        SequentialAnimation on width {
+                        x: 0
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: "transparent" }
+                            GradientStop { position: 0.5; color: cLavender }
+                            GradientStop { position: 1.0; color: cPink }
+                        }
+                        SequentialAnimation on x {
                             running: root.busy
                             loops: Animation.Infinite
-                            NumberAnimation { from: 0; to: busyTrack.width; duration: 1200 }
-                            NumberAnimation { from: busyTrack.width; to: 0; duration: 600 }
+                            NumberAnimation { from: -busyFill.width; to: busyTrack.width; duration: 1200; easing.type: Easing.InOutQuad }
                         }
                     }
+                }
+
+                Item { width: 1; height: 10 * uiScale }
+
+                Text {
+                    width: parent.width
+                    text: "tip: press Enter to sign in"
+                    color: cMuted
+                    font.family: monoFont
+                    font.pixelSize: 10 * uiScale
+                    horizontalAlignment: Text.AlignHCenter
+                    opacity: 0.8
                 }
             }
         }
 
+        // Error shake animation on the card
         SequentialAnimation {
-            id: animSuccess
+            id: errorShake
             running: false
-            NumberAnimation { target: statusText; property: "opacity"; from: 0.25; to: 1.0; duration: 250 }
+            NumberAnimation { target: cardShakeX; property: "x"; to: -10 * uiScale; duration: 45 }
+            NumberAnimation { target: cardShakeX; property: "x"; to: 10 * uiScale; duration: 45 }
+            NumberAnimation { target: cardShakeX; property: "x"; to: -6 * uiScale; duration: 40 }
+            NumberAnimation { target: cardShakeX; property: "x"; to: 6 * uiScale; duration: 40 }
+            NumberAnimation { target: cardShakeX; property: "x"; to: 0; duration: 50 }
+            ScriptAction { script: statusPulse.restart() }
         }
 
         SequentialAnimation {
-            id: animFailure
+            id: statusPulse
             running: false
-            NumberAnimation { target: statusText; property: "opacity"; from: 0.25; to: 1.0; duration: 250 }
+            NumberAnimation { target: statusText; property: "opacity"; from: 0.3; to: 1.0; duration: 220 }
+        }
+
+        SequentialAnimation {
+            id: successFlash
+            running: false
+            NumberAnimation { target: statusText; property: "opacity"; from: 0.4; to: 1.0; duration: 200 }
         }
     }
 
@@ -655,45 +852,74 @@ Rectangle {
     // Power controls
     //
     Row {
-        anchors.right: card.right
+        id: powerRow
+        anchors.right: cardWrap.right
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 36 * uiScale
+        anchors.bottomMargin: 34 * uiScale
         spacing: 10 * uiScale
 
         PowerChip {
+            id: suspendChip
             label: "SLEEP"
+            glyph: "󰤄"
             accent: cYellow
             scaleFactor: root.uiScale
             onClicked: sddm.suspend()
+            KeyNavigation.tab: rebootChip
+            KeyNavigation.backtab: loginButton
         }
 
         PowerChip {
+            id: rebootChip
             label: "RESTART"
+            glyph: "󰜉"
             accent: cTeal
             scaleFactor: root.uiScale
             onClicked: sddm.reboot()
+            KeyNavigation.tab: powerOffChip
+            KeyNavigation.backtab: suspendChip
         }
 
         PowerChip {
+            id: powerOffChip
             label: "POWER OFF"
+            glyph: "⏻"
             accent: cRed
             scaleFactor: root.uiScale
             onClicked: sddm.powerOff()
+            KeyNavigation.tab: userNameBox
+            KeyNavigation.backtab: rebootChip
         }
     }
 
+    // Footer
     Text {
         anchors.left: hero.left
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 40 * uiScale
-        text: "SDDM  •  CATPPUCCIN MOCHA"
-        color: "#66CDD6F4"
+        anchors.bottomMargin: 38 * uiScale
+        text: "SDDM  •  CATPPUCCIN MOCHA  •  HYPRSETUP"
+        color: "#55CDD6F4"
         font.family: monoFont
-        font.pixelSize: 11 * uiScale
+        font.pixelSize: 10 * uiScale
+        font.letterSpacing: 1.8
+    }
+
+    // Small version/session hint (right of footer, subtle)
+    Text {
+        anchors.left: hero.left
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 22 * uiScale
+        text: "select session / layout, then sign in"
+        color: "#44A6ADC8"
+        font.family: monoFont
+        font.pixelSize: 9 * uiScale
+        font.letterSpacing: 0.8
     }
 
     Component.onCompleted: {
-        userNameBox.text = userModel.lastUser ? userModel.lastUser : "";
+        var last = "";
+        try { last = userModel.lastUser ? userModel.lastUser : ""; } catch (e) { last = ""; }
+        userNameBox.text = last;
         if (userNameBox.text === "")
             userNameBox.focus = true;
         else
